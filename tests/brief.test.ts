@@ -19,8 +19,9 @@ describe('evidence and scope boundaries', () => {
   it('rejects malformed model responses', () => {
     expect(() => validateFindings({ title: 'Brief', findings: [{ category: 'confirmed' }] }, workshopRequest, () => 'id')).toThrow();
   });
-  it('does not allow scenarios for simply missing information', () => {
-    expect(() => validateFindings({ title: 'Brief', findings: [{ ...finding, category: 'missing', question: { kind: 'scenario', scenario: 'Which deadline should we choose?', options: ['Tomorrow.', 'Next week.'] } }] }, workshopRequest, () => 'id')).toThrow();
+  it('filters a scenario on missing information while preserving the finding for a grounded direct follow-up', () => {
+    const [item] = validateFindings({ title: 'Brief', findings: [{ ...finding, text: 'Confirm the required booking fields.', category: 'missing', question: { kind: 'scenario', scenario: 'Which deadline should we choose?', options: ['Tomorrow.', 'Next week.'] } }] }, workshopRequest, () => 'id');
+    expect(item.category).toBe('missing'); expect(item.question).toBeNull(); expect(item.text).toBe('Confirm the required booking fields.');
   });
 });
 

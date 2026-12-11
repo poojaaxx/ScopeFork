@@ -2,6 +2,8 @@
 
 A solo BriefReady Round 2 prototype for freelancers and small agencies. Turn a client request into an editable, evidence-backed brief, identify the decision that changes implementation, and approve clarifications before they enter the launch checklist.
 
+Live prototype: https://scopefork.vercel.app
+
 ## Run locally
 
 Use Node.js 24 and open a PowerShell terminal in the project folder:
@@ -28,11 +30,11 @@ Open http://127.0.0.1:3000. Restart after changing environment variables. For a 
 
 ## Review workflow
 
-1. Paste a request or load the workshop example, read the Groq privacy notice, and choose **Review request**.
+1. Read the Groq privacy notice, then paste a request and choose **Review request**, or choose **Try workshop example** to run that example in one action. Typed text stays safe while exploring the example or fixed preview.
 2. Compare exact source passages beside editable Confirmed, Unclear and Missing findings. Deferred work and exclusions stay outside the launch checklist.
-3. Review the model-selected priority decision. Alternative workflows use a scenario with two hypothetical outcomes. Missing details and vague qualifiers use direct questions. Decisions already answered by the source are skipped.
+3. Review the model-selected priority decision. Alternative workflows use a scenario with two hypothetical outcomes. Missing details and vague qualifiers use direct questions. The audit checks facts across the original request. Answered duplicates are removed; a filtered scenario on a surviving open finding gets a grounded direct follow-up. Unverified evidence gets a reviewer check instead of an invented client question.
 4. Edit the title, overview, findings and questions. **Copy brief** and **Copy questions** include the latest edits and show confirmation.
-5. Paste a client reply under its question, inspect the before/after preview, edit the proposed wording if needed, then **Approve & apply**. Only the relevant stable item ID changes. The original quote, exact reply and unrelated edits remain intact.
+5. Choose **Add client reply**, enter the answer, inspect the before/after preview, edit the proposed wording if needed, then **Approve & apply**. Focus moves to the exact updated checklist item. Only the relevant stable item ID changes; original evidence, the exact reply and unrelated manual edits remain intact.
 
 Drafts and replies remain in the current browser tab's memory. Refreshing clears them. Replies are not sent to the model. Copy questions to share them yourself; the app has no email integration.
 
@@ -63,7 +65,7 @@ Unit/API tests cover evidence, scope boundaries, malformed output, question cont
 
 Playwright uses installed Google Chrome (`channel: 'chrome'`). It tests editing, reply preview/approval, clipboard contents, retry handling, mobile overflow and the Groq countdown. Browser API fixtures are explicitly mocked and are separate from live-provider checks.
 
-The local Groq build passed 32 unit/API tests, five browser tests, lint, TypeScript and production build checks. Live workshop, settled-workshop, portfolio and expense-portal requests were also checked through the local website, including the workshop edit/approve/copy flow. Real mobile hardware and screen readers have not been tested.
+The regression suite covers unanswered findings without questions, filtered scenarios, questions duplicating confirmed facts, one-click examples, typed-input preservation, empty and settled drafts, keyboard focus, mobile layout, provider failure and the edit/approve/copy flow. Live-provider browser checks are recorded separately from mocked tests. Real mobile hardware and screen readers have not been tested.
 
 ## Vercel configuration
 

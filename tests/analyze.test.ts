@@ -4,8 +4,8 @@ const { parse, clientOptions } = vi.hoisted(() => ({ parse: vi.fn(), clientOptio
 vi.mock('openai', () => ({ default: class { constructor(options: unknown) { clientOptions(options); } chat = { completions: { create: parse } }; } }));
 import { analyzeRequest } from '../lib/analyze';
 
-function response<T>(data: T) { const payload = typeof data === 'object' && data !== null && 'findings' in data ? { languageFlags: [], ...data } : data; return { id: 'test-only-response', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] }; }
-function auditData(n: number) { return { checks: Array.from({ length: n }, (_, index) => ({ index, disposition: 'supported', reason: 'Supported by request.', questionAlreadySettled: false, settledAnswerQuote: null as string | null })) }; }
+function response<T>(data: T) { const payload = typeof data === 'object' && data !== null && 'findings' in data ? { languageFlags: [], ...data } : typeof data === 'object' && data !== null && 'decision' in data ? { knownRules: [], openAspect: 'none', ...data } : data; return { id: 'test-only-response', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] }; }
+function auditData(n: number) { return { checks: Array.from({ length: n }, (_, index) => ({ index, disposition: 'supported', reason: 'Supported by request.', questionAlreadySettled: false, settledAnswerQuote: null as string | null, findingAlreadySettled: false, findingAnswerQuote: null as string | null, replacementQuestion: null as unknown })) }; }
 function audit(n: number) { return response(auditData(n)); }
 beforeEach(() => { parse.mockReset(); clientOptions.mockReset(); vi.stubEnv('GROQ_API_KEY', 'test-only-groq'); vi.stubEnv('GROQ_MODEL', 'openai/gpt-oss-20b'); vi.stubEnv('OPENAI_API_KEY', ''); });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -25,6 +25,8 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     const sample = workshopPreview(); const a = auditData(sample.findings.length);
     a.checks[3].questionAlreadySettled = true;
     a.checks[3].settledAnswerQuote = 'Invite the first person and confirm their place only after they accept.';
+    a.checks[3].findingAlreadySettled = true;
+    a.checks[3].findingAnswerQuote = a.checks[3].settledAnswerQuote;
     parse.mockResolvedValueOnce(response({ title: sample.title, findings: sample.findings })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
     const brief = await analyzeRequest(`${workshopRequest} Invite the first person and confirm their place only after they accept.`);
     expect(brief.findings.some(i => i.question?.kind === 'scenario')).toBe(false);
@@ -48,6 +50,35 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     expect(brief.findings.filter(i => i.category === 'unclear').map(i => i.quote)).toEqual(['modern', 'quickly']);
     expect(brief.findings.some(i => /\d/.test(i.text))).toBe(false);
   });
+  it('removes a duplicate question answered by a confirmed fact elsewhere in the request', async () => {
+    const sample = workshopPreview();
+    const findings = [sample.findings[1], { ...sample.findings[3], text: 'When does the workshop fill up?', question: { kind: 'direct', scenario: 'When does the workshop fill up?', options: [] } }];
+    const a = auditData(2);
+    Object.assign(a.checks[1], { questionAlreadySettled: true, settledAnswerQuote: 'There are 20 places.', findingAlreadySettled: true, findingAnswerQuote: 'There are 20 places.' });
+    parse.mockResolvedValueOnce(response({ title: 'Workshop', findings })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(workshopRequest);
+    expect(brief.findings).toHaveLength(1);
+    expect(brief.findings[0].category).toBe('confirmed');
+    expect(brief.findings[0].text).toContain('20');
+  });
+  it('repairs an answered question without dropping a different, still-open underlying decision', async () => {
+    const sample = workshopPreview();
+    const findings = [sample.findings[1], { ...sample.findings[3], question: { kind: 'direct', scenario: 'When does the workshop fill up?', options: [] } }];
+    const a = auditData(2);
+    Object.assign(a.checks[1], { questionAlreadySettled: true, settledAnswerQuote: 'There are 20 places.' });
+    parse.mockResolvedValueOnce(response({ title: 'Workshop', findings })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(workshopRequest);
+    expect(brief.findings[1].question?.kind).toBe('direct');
+    expect(brief.findings[1].question?.scenario).toContain('opened place');
+    expect(brief.findings[1].question?.scenario).not.toContain('fill up');
+  });
+  it('keeps a valid scenario instead of overwriting its two practical outcomes with an unnecessary direct replacement', async () => {
+    const sample = workshopPreview(); const findings = [sample.findings[1], sample.findings[3]]; const a = auditData(2);
+    a.checks[1].replacementQuestion = { kind: 'direct', scenario: 'How should an opened place be offered?', options: [] };
+    parse.mockResolvedValueOnce(response({ title: 'Workshop', findings })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(workshopRequest);
+    expect(brief.findings[1].question?.kind).toBe('scenario'); expect(brief.findings[1].question?.options).toHaveLength(2);
+  });
   it('rejects incomplete audits and refuses malformed output', async () => {
     const sample = workshopPreview();
     parse.mockResolvedValueOnce(response({ title: sample.title, findings: sample.findings })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(audit(0));
@@ -66,6 +97,21 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     parse.mockResolvedValueOnce(response({ title: 'Invalid', findings: [{ category: 'confirmed' }] }));
     await expect(analyzeRequest('Build a website.')).rejects.toThrow();
     expect(parse.mock.calls[0][0].response_format).toEqual({ type: 'json_object' });
+  });
+  it('keeps a grounded unanswered decision actionable when audit classifies it as Missing', async () => {
+    const source = 'Some requests need approval.';
+    const item = { text: 'Which requests need approval?', category: 'unclear', quote: source, reasoning: 'The criterion is unstated.', question: { kind: 'direct', scenario: 'Which requests need approval?', options: [] } };
+    const a = auditData(1); a.checks[0].disposition = 'missing';
+    parse.mockResolvedValueOnce(response({ title: 'Requests', findings: [item] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings[0].verification).toBe('missing'); expect(brief.findings[0].question?.scenario).toBe(item.text);
+  });
+  it('does not treat an unsupported assumption as a grounded missing decision', async () => {
+    const source = 'Some requests need approval.';
+    const a = auditData(1); a.checks[0].disposition = 'unsupported';
+    parse.mockResolvedValueOnce(response({ title: 'Requests', findings: [{ text: 'Use a 500-dollar approval threshold.', category: 'unclear', quote: source, reasoning: 'Candidate.', question: null }] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings[0].verification).toBe('unverified'); expect(brief.findings[0].question).toBeNull();
   });
   it('preserves separate model-provided vague-language flags even when the main goal is explicit', async () => {
     const source = 'Create a polished brochure site soon.';

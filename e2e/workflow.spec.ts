@@ -13,40 +13,42 @@ test('workshop preview: evidence, edit, reply preview, approve and copy', async 
   await expect(page.locator('.source-words mark')).toHaveText('People should be able to join a waiting list if it fills up.');
   const capacity = confirmed.locator('textarea').nth(1);
   await capacity.fill('Workshop capacity: 20 seats, as agreed.');
+  await expect(page.locator('.source-words mark')).toHaveText('There are 20 places.');
   await page.getByLabel('Brief title', { exact: true }).fill('Edited workshop brief');
   await page.getByLabel('Overview').fill('Edited overview to preserve.');
   await page.getByRole('textbox', { name: 'Scenario question' }).fill('A seat becomes available. How should we offer it?');
   await page.getByRole('button', { name: 'Copy questions', exact: true }).first().click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('A seat becomes available.');
   const reply = 'Invite the first person and confirm their place only after they accept.';
-  await page.getByRole('textbox', { name: 'Client reply for fork 1' }).fill(reply);
+  await page.getByRole('button', { name: 'Add client reply', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Client reply for question 1' }).fill(reply);
   await page.getByRole('button', { name: 'Preview change', exact: true }).click();
   await expect(page.getByText('BEFORE · Unclear', { exact: true })).toBeVisible();
   await expect(page.getByText('AFTER · CONFIRMED', { exact: true })).toBeVisible();
   await expect(confirmed.locator('.finding-card')).toHaveCount(3);
-  await page.getByRole('button', { name: /Client questions/ }).click();
-  await expect(page.getByRole('textbox', { name: 'Client reply for fork 1' })).toHaveValue(reply);
+  await page.getByRole('tab', { name: /Client questions/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Client reply for question 1' })).toHaveValue(reply);
   await expect(page.getByText('PROPOSED CHANGE · NOT APPLIED')).toBeVisible();
   await page.getByLabel('Proposed checklist wording').fill('Offer an invitation to the first person; confirm only after acceptance.');
   await page.getByRole('button', { name: 'Approve & apply' }).click();
-  await expect(page.getByText('Clarification approved', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Draft brief', exact: true }).click();
+  await expect(page.getByText('Updated checklist item', { exact: true })).toBeVisible();
+  await expect(page.locator('.just-approved')).toBeFocused();
   await expect(confirmed.locator('.finding-card')).toHaveCount(4);
   await expect(capacity).toHaveValue('Workshop capacity: 20 seats, as agreed.');
   await page.getByRole('button', { name: 'Copy brief', exact: true }).first().click();
   await expect(page.getByRole('status')).toContainText('Brief copied with your latest edits.');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   for (const text of [reply, 'Workshop capacity: 20 seats, as agreed.', 'Edited workshop brief', 'Edited overview to preserve.', 'Offer an invitation', workshopRequest]) expect(copied).toContain(text);
-  await page.getByRole('button', { name: /Client questions/ }).click();
+  await page.getByRole('tab', { name: /Client questions/ }).click();
   await expect(page.getByText('DIRECT QUESTION 02')).toBeVisible();
-  await expect(page.getByLabel('Question for the missing detail')).toBeVisible();
+  await expect(page.getByLabel('Client question', { exact: true })).toBeVisible();
 });
 
 test('blank input, provider failure and successful retry preserve request (mocked API)', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
   await expect(page.locator('.error[role="alert"]')).toContainText('Paste a client request');
-  await page.getByRole('button', { name: 'Load workshop example' }).click();
+  await page.getByLabel('Client request', { exact: true }).fill(workshopRequest);
   let calls = 0;
   await page.route('**/api/analyze', async route => {
     calls++;
@@ -86,7 +88,8 @@ test('already-settled decision and portfolio UI using mocked API fixtures', asyn
   const unclear = page.getByRole('region', { name: 'Unclear findings', exact: true });
   await expect(unclear.locator('blockquote')).toHaveCount(2);
   await expect(unclear).toContainText('modern'); await expect(unclear).toContainText('quickly');
-  await expect(page.locator('.priority-decision')).toHaveCount(0);
+  await expect(page.locator('.priority-decision')).toHaveCount(1);
+  await expect(page.locator('.priority-decision')).toContainText('No answer or implementation rule has been assumed.');
 });
 
 test('mobile document has no horizontal overflow and keeps actions accessible', async ({ page }) => {

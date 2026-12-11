@@ -23,9 +23,31 @@ export type ModelAnalysis = z.infer<typeof analysisSchema>;
 export type Finding = z.infer<typeof findingSchema> & {
   id: string;
   verification: 'exact' | 'unverified' | 'missing';
+  reviewerEdited?: boolean;
+  actionNote?: string;
   resolution?: { reply: string; approvedText: string; originalText: string; originalCategory: Category };
 };
 export type Brief = { title: string; summary: string; source: string; findings: Finding[]; mode: 'live' | 'sample'; model?: string; provider?: 'Groq'; providerResponseIds?: string[]; structuredOutputModes?: Array<'json_schema' | 'json_object'>; rateLimitWaits?: Array<{ retryAfterSeconds: number; waitedMs: number }>; priorityFindingId?: string };
+
+export const isOpenFinding = (item: Finding) => !item.resolution && (item.category === 'unclear' || item.category === 'missing');
+export function ensureNextActions(findings: Finding[]): Finding[] {
+  const actions = findings.map(item => {
+    if (!isOpenFinding(item)) return item.resolution ? item : { ...item, question: null };
+    if (item.verification === 'unverified') return { ...item, question: null, actionNote: 'Review the source before using this unverified suggestion, or remove it.' };
+    if (item.question && (item.question.kind !== 'scenario' || item.category === 'unclear')) return item;
+    const topic = item.text.trim().replace(/^(?:please\s+)?(?:clarify|confirm|decide|determine)\s+/i, '').replace(/^(?:no(?: specification of)?|missing)\s+/i, '').replace(/\s+(?:provided|specified)\.?$/i, '').replace(/[.!?]+$/, '').slice(0, 470) || 'this decision';
+    const scenario = item.text.trim().endsWith('?') && item.text.trim().length >= 10 ? item.text.trim() : `What should we agree about ${topic}?`;
+    return { ...item, question: { kind: 'direct' as const, scenario, options: [] }, actionNote: 'Ask directly; no implementation choice has been assumed.' };
+  });
+  const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return actions.filter(item => item.verification !== 'unverified' || !actions.some(other => other.id !== item.id && other.question && key(other.question.scenario) === key(item.text)));
+}
+export function openQuestions(brief: Brief): Finding[] { return brief.findings.filter(item => isOpenFinding(item) && item.question); }
+export function reviewerChecks(brief: Brief): Finding[] { return brief.findings.filter(item => isOpenFinding(item) && !item.question); }
+export function priorityQuestion(brief: Brief): Finding | undefined {
+  const open = openQuestions(brief);
+  return open.find(item => item.id === brief.priorityFindingId) ?? open.find(item => item.question?.kind === 'scenario') ?? open[0];
+}
 
 // Check the whole sentence around every occurrence, not only the supplied substring.
 export function evidenceCategory(source: string, quote: string): 'deferred' | 'excluded' | null {
@@ -44,9 +66,9 @@ export function evidenceCategory(source: string, quote: string): 'deferred' | 'e
 }
 
 export function validateFindings(raw: unknown, source: string, id: () => string): Finding[] {
-  return analysisSchema.parse(raw).findings.map((item) => {
+  return analysisSchema.parse(raw).findings.map((candidate) => {
+    const item = candidate.question?.kind === 'scenario' && candidate.category !== 'unclear' ? { ...candidate, question: null } : candidate;
     if (item.question && ((item.question.kind === 'scenario' && item.question.options.length < 2) || (item.question.kind === 'direct' && item.question.options.length !== 0))) throw new Error('Invalid question options');
-    if (item.question?.kind === 'scenario' && item.category !== 'unclear') throw new Error('Scenarios require ambiguity');
     if (item.category === 'missing') return { ...item, id: id(), quote: null, verification: 'missing' as const };
     if (!item.quote || !source.includes(item.quote)) return {
       ...item, id: id(), category: 'missing' as const, quote: null, question: null,
@@ -71,14 +93,17 @@ export function copyBrief(brief: Brief): string {
   return [brief.title, brief.mode === 'sample' ? 'WORKSHOP PREVIEW — fixture, not live model analysis' : `Model-assisted draft (${brief.model ?? 'configured model'}) — reviewer edits included`, '', brief.summary, ...categories.flatMap(category => [
     '', names[category], ...brief.findings.filter(i => i.category === category).flatMap(i => [
       `${category === 'confirmed' ? '[ ]' : '-'} ${i.text}${category === 'missing' ? ' — To be confirmed' : ''}`,
+      ...(i.reviewerEdited ? ['  Wording edited by reviewer; source evidence unchanged.'] : []),
       ...(i.quote ? [`  Original quote: “${i.quote}”`] : []),
+      ...(isOpenFinding(i) && i.question ? [`  Open question: ${i.question.scenario}`, ...i.question.options.map(option => `  Possibility, not agreed: ${option}`)] : []),
+      ...(isOpenFinding(i) && !i.question ? ['  Reviewer check: evidence needs review before sharing.'] : []),
       ...(i.resolution ? [`  Client reply: “${i.resolution.reply}”`, '  Change approved by reviewer.'] : []),
     ]),
   ]), '', 'Original request', brief.source].join('\n');
 }
 export function copyQuestions(brief: Brief): string {
-  const open = brief.findings.filter(i => i.question && !i.resolution);
+  const open = openQuestions(brief);
   return [ `Questions for ${brief.title}`, ...(brief.mode === 'sample' ? ['WORKSHOP PREVIEW — fixture, not live model analysis'] : []), ...open.flatMap((i, n) => [
-    '', `${n + 1}. ${i.question!.scenario}`, ...i.question!.options.map((o, ix) => `   ${String.fromCharCode(65 + ix)}. ${o}`), '   Or tell us another approach.',
+    '', `${n + 1}. ${i.question!.scenario}`, ...i.question!.options.map((o, ix) => `   ${String.fromCharCode(65 + ix)}. ${o}`), ...(i.question!.kind === 'scenario' ? ['   Or tell us another approach.'] : []),
   ]), ...(open.length ? [] : ['No open questions.'])].join('\n');
 }

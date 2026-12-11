@@ -2,134 +2,198 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowRight, Check, CheckCheck, Clipboard, FileText, GitFork, HelpCircle, LoaderCircle, LockKeyhole, MessageSquare, Plus, RotateCcw, Sparkles, Split, X } from 'lucide-react';
-import { applyResolution, categories, copyBrief, copyQuestions, type Brief, type Category, type Finding } from '@/lib/brief';
+import { ArrowRight, Check, CheckCheck, Clipboard, FileText, GitFork, HelpCircle, LoaderCircle, LockKeyhole, MessageSquare, RotateCcw, Sparkles, Split, X } from 'lucide-react';
+import { applyResolution, categories, copyBrief, copyQuestions, ensureNextActions, openQuestions, priorityQuestion, reviewerChecks, type Brief, type Category, type Finding } from '@/lib/brief';
 import { workshopPreview, workshopRequest } from '@/lib/sample';
 
 const labels: Record<Category, string> = { confirmed: 'Confirmed', unclear: 'Unclear', missing: 'Missing', deferred: 'Deferred', excluded: 'Excluded' };
 const descriptions: Record<Category, string> = {
-  confirmed: 'Explicitly requested. Ready for the launch checklist.', unclear: 'More than one interpretation. Make the choice visible.', missing: 'Details the request hasn’t settled yet.', deferred: 'For later. Kept outside the launch checklist.', excluded: 'Explicitly out of scope. Kept outside launch.',
+  confirmed: 'Explicitly requested. Ready for the launch checklist.', unclear: 'An open interpretation. Ask before choosing how to build it.',
+  missing: 'Not specified yet. Ask the client or review the evidence.', deferred: 'For later. Outside the launch checklist.', excluded: 'Explicitly out of scope. Outside launch.',
 };
+type Entry = 'own' | 'example' | 'preview';
+type ReplyDraft = { reply: string; preview: string | null; open: boolean };
 
 export default function Home() {
   const [request, setRequest] = useState('');
   const [brief, setBrief] = useState<Brief | null>(null);
+  const [entry, setEntry] = useState<Entry>('own');
   const [loading, setLoading] = useState(false);
+  const [loadingExample, setLoadingExample] = useState(false);
   const [error, setError] = useState('');
+  const [lastAttempt, setLastAttempt] = useState({ source: '', example: false });
   const [retrySeconds, setRetrySeconds] = useState(0);
   const [tab, setTab] = useState<'brief' | 'questions'>('brief');
   const [notice, setNotice] = useState('');
   const [copyError, setCopyError] = useState('');
-  const [replace, setReplace] = useState<'review' | 'sample' | null>(null);
+  const [replace, setReplace] = useState<Entry | null>(null);
   const [activeQuote, setActiveQuote] = useState<string | null>(null);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, { reply: string; preview: string | null }>>({});
+  const [focusedFindingId, setFocusedFindingId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, ReplyDraft>>({});
+  const [approvedId, setApprovedId] = useState<string | null>(null);
+  const [reviewVersion, setReviewVersion] = useState(0);
   const draftRef = useRef<HTMLElement>(null);
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     if (retrySeconds <= 0) return;
     const timer = setTimeout(() => setRetrySeconds(seconds => Math.max(0, seconds - 1)), 1000);
     return () => clearTimeout(timer);
   }, [retrySeconds]);
+  useEffect(() => {
+    if (!reviewVersion) return;
+    draftRef.current?.focus({ preventScroll: true });
+    draftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [reviewVersion]);
+  useEffect(() => {
+    if (replace) dialogRef.current?.showModal(); else dialogRef.current?.close();
+  }, [replace]);
+  useEffect(() => {
+    if (approvedId && tab === 'brief') focusFinding(approvedId);
+  }, [approvedId, tab]);
 
-  function updateItem(id: string, patch: Partial<Finding>) {
-    setBrief(current => current ? { ...current, findings: current.findings.map(i => i.id === id ? { ...i, ...patch } : i) } : null);
+  function focusFinding(id: string) {
+    const target = document.getElementById(`finding-${id}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
-  async function review() {
-    if (retrySeconds > 0) return;
-    if (!request.trim()) { setError('Paste a client request to get started.'); return; }
-    setLoading(true); setError(''); setReplace(null);
+  function updateItem(id: string, patch: Partial<Finding>) {
+    setBrief(current => current ? { ...current, findings: current.findings.map(item => item.id === id ? { ...item, ...patch, ...(patch.text !== undefined ? { reviewerEdited: true } : {}) } : item) } : null);
+  }
+  function showDraft(data: Brief, nextEntry: Entry) {
+    setBrief({ ...data, findings: ensureNextActions(data.findings) }); setEntry(nextEntry); setTab('brief');
+    setReplyDrafts({}); setActiveQuote(null); setFocusedFindingId(null); setApprovedId(null); setReviewVersion(version => version + 1);
+  }
+  async function review(source: string, example = false) {
+    if (retrySeconds > 0 || loading) return;
+    if (!source.trim()) { setLastAttempt({ source: '', example }); setError('Paste a client request to get started.'); document.getElementById('request')?.focus(); return; }
+    setLastAttempt({ source, example }); setLoading(true); setLoadingExample(example); setError(''); setReplace(null); setNotice('');
     try {
-      const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request }) });
+      const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: source }) });
       const data = await response.json();
       if (response.status === 429) setRetrySeconds(Math.max(1, Number(data.retryAfterSeconds) || 60));
       if (!response.ok) throw new Error(data.error || 'Analysis failed. Please retry.');
-      setBrief(data as Brief); setTab('brief'); setReplyDrafts({}); setActiveQuote(null);
-      draftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not connect. Please retry.'); }
+      showDraft(data as Brief, example ? 'example' : 'own');
+      setNotice('Draft ready. Review the source, copy the brief, or answer the priority question.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not connect. Your request is still here. Please retry.'); }
     finally { setLoading(false); }
   }
-  function sample() { setRequest(workshopRequest); setBrief(workshopPreview()); setTab('brief'); setError(''); setReplace(null); setReplyDrafts({}); setActiveQuote(null); }
+  function start(nextEntry: Entry) {
+    if (brief) { setReplace(nextEntry); return; }
+    launch(nextEntry);
+  }
+  function launch(nextEntry: Entry) {
+    setReplace(null);
+    if (nextEntry === 'preview') { showDraft(workshopPreview(), 'preview'); setError(''); setNotice('Fixed workshop preview loaded. No model call was made.'); }
+    else void review(nextEntry === 'example' ? workshopRequest : request, nextEntry === 'example');
+  }
   async function copy(kind: 'brief' | 'questions') {
     if (!brief) return;
     setNotice('');
     try {
       await navigator.clipboard.writeText(kind === 'brief' ? copyBrief(brief) : copyQuestions(brief));
       setCopyError(''); setNotice(`${kind === 'brief' ? 'Brief' : 'Questions'} copied with your latest edits.`);
-      if (noticeTimer.current) clearTimeout(noticeTimer.current);
-      noticeTimer.current = setTimeout(() => setNotice(''), 4500);
     } catch { setCopyError('Clipboard access was blocked. Allow clipboard access in your browser and try again.'); }
   }
-  const count = (category: Category) => brief?.findings.filter(i => i.category === category).length ?? 0;
-  const questions = brief?.findings.filter(i => i.question) ?? [];
-  const openCount = questions.filter(i => !i.resolution).length;
-  const priority = questions.find(i => i.id === brief?.priorityFindingId && !i.resolution) ?? questions.find(i => i.question?.kind === 'scenario' && !i.resolution) ?? questions.find(i => !i.resolution);
-  const quote = activeQuote ?? priority?.quote ?? null;
-  function questionCard(item: Finding, ix: number) { return <QuestionCard key={item.id} item={item} index={ix} draft={replyDrafts[item.id] ?? { reply: '', preview: null }} setDraft={value => setReplyDrafts(current => ({ ...current, [item.id]: value }))} update={patch => updateItem(item.id, patch)} approve={(reply, text) => setBrief(current => current ? applyResolution(current, item.id, reply, text) : current)}/>; }
+  function approve(id: string, reply: string, text: string) {
+    setBrief(current => current ? applyResolution(current, id, reply, text) : current);
+    setTab('brief'); setApprovedId(id); setNotice('Client reply approved. The changed checklist item is in Confirmed; your other edits are preserved.');
+  }
+  const count = (category: Category) => brief?.findings.filter(item => item.category === category).length ?? 0;
+  const questions = brief?.findings.filter(item => item.question && (item.resolution || item.category === 'unclear' || item.category === 'missing')) ?? [];
+  const open = brief ? openQuestions(brief) : [];
+  const checks = brief ? reviewerChecks(brief) : [];
+  const priority = brief ? priorityQuestion(brief) : undefined;
+  const focusedFinding = brief?.findings.find(item => item.id === focusedFindingId);
+  const quote = focusedFinding ? focusedFinding.quote : activeQuote ?? priority?.quote ?? null;
+  const allSettled = !!brief && open.length === 0 && checks.length === 0;
+  const approved = brief?.findings.find(item => item.id === approvedId);
+  function questionCard(item: Finding, index: number) {
+    return <QuestionCard key={item.id} item={item} index={index} draft={replyDrafts[item.id] ?? { reply: '', preview: null, open: false }}
+      setDraft={value => setReplyDrafts(current => ({ ...current, [item.id]: value }))} update={patch => updateItem(item.id, patch)} approve={(reply, text) => approve(item.id, reply, text)}/>;
+  }
+  const copyButton = (className = 'copy-button') => <button className={className} onClick={() => void copy('brief')}><Clipboard size={14}/>Copy brief</button>;
+  const settledMessage = <div className="settled-state"><CheckCheck size={22}/><div><h3>{brief?.findings.length ? 'No open decisions in this draft.' : 'No findings in this draft.'}</h3><p>{brief?.findings.length ? 'Review the confirmed checklist, then copy your brief. You can still edit every finding.' : 'Review the source or try a more detailed request. You can still copy this draft.'}</p>{!brief?.findings.length && <button className="copy-button" onClick={() => document.getElementById('request')?.focus()}>Edit request</button>}</div>{copyButton('primary')}</div>;
 
   return <>
     <header className="topbar"><Link className="brand" href="/" aria-label="ScopeFork home"><span className="brand-icon"><GitFork size={21}/></span>ScopeFork<span className="prototype">PROTOTYPE</span></Link><span className="top-note">A little clarity before you build.<span className="status-dot"/></span></header>
     <main>
       <div className="intro"><div><div className="eyebrow"><span/> FROM REQUEST TO SHARED UNDERSTANDING</div><h1>Get on the same page<span>.</span></h1><p>Turn a client’s words into a clear brief. Catch the forks before they become rework.</p></div><div className="intro-mark" aria-hidden="true"><Split size={48} strokeWidth={1.1}/></div></div>
-      <nav className="steps" aria-label="Review process"><span className="step active"><b>1</b>Bring the request</span><div/><span className={`step ${brief ? 'active' : ''}`}><b>2</b>Review the brief</span><div/><span className={`step ${brief && openCount === 0 ? 'active' : ''}`}><b>3</b>Resolve the forks</span></nav>
+      <nav className="steps" aria-label="Review process"><span className="step active"><b>1</b>Bring the request</span><div/><span className={`step ${brief ? 'active' : ''}`}><b>2</b>Review the brief</span><div/><span className={`step ${allSettled ? 'active' : ''}`}><b>3</b>Resolve the forks</span></nav>
       <div className="workspace">
         <aside className="source-panel">
           <div className="panel-heading"><span className="section-index">01 / THE SOURCE</span><FileText size={17}/></div>
-          <h2>What did the client say?</h2><p className="muted">Start with their words. A message, an email, a beautifully messy idea.</p>
-          {brief && <div className="annotated-source"><div className="source-caption">ORIGINAL REQUEST · READ ONLY</div><SourceText source={brief.source} quote={quote}/><div className="margin-note"><span>↳</span>{priority ? 'This passage leaves a choice about how the feature behaves. The scenario beside it makes that choice concrete.' : 'Source evidence stays intact as you edit the draft.'}</div>{request !== brief.source && <small>The input has changed. This draft still uses the original above.</small>}</div>}
+          <h2>What did the client say?</h2><p className="muted">Paste their request, or try a live review of the workshop example.</p>
+          {brief && <div className="annotated-source"><div className="source-caption">ORIGINAL REQUEST · READ ONLY</div><SourceText source={brief.source} quote={quote}/><div className="margin-note"><span>↳</span>{priority ? 'The highlighted passage is the evidence. The question beside it keeps the open choice visible.' : 'Source evidence stays intact as you edit the draft.'}</div>{entry !== 'own' && request && <small>Your typed request is kept below while you explore this example.</small>}{entry === 'own' && request !== brief.source && <small>The input has changed. This draft still uses the original above.</small>}</div>}
           <label className="field-label" htmlFor="request">Client request</label>
-          <textarea id="request" className="request-input" value={request} maxLength={12000} disabled={loading} onChange={e => setRequest(e.target.value)} placeholder={'“Build a booking page for my workshop. There are 20 places. People should be able to join a waiting list if it fills up. Add online payments after launch.”'}/>
-          <div className="input-footer"><span>Plain words welcome.</span><span>{request.length.toLocaleString()} / 12,000</span></div>
-          <button className="example-button" disabled={loading} onClick={() => { setRequest(workshopRequest); setError(''); }}><Plus size={14}/>Load workshop example<ArrowDown size={13}/></button>
-          <div className="privacy"><LockKeyhole size={16}/><p>Reviewing sends this request to <strong>Groq</strong>, the configured model provider. Redact confidential details first. Request text and replies are not logged by this app.</p></div>
-          <button className="primary review-button" disabled={loading || retrySeconds > 0} onClick={() => brief ? setReplace('review') : void review()}>{loading ? <><LoaderCircle size={17} className="spin"/>Reviewing evidence…</> : <><Sparkles size={17}/>Review request<ArrowRight size={17}/></>}</button>
-          {error && <div className="error" role="alert"><strong>Couldn’t review the request</strong><p>{error}</p><button disabled={loading || retrySeconds > 0} onClick={() => void review()}><RotateCcw size={13}/>{retrySeconds > 0 ? `Retry in ${retrySeconds}s` : 'Retry analysis'}</button></div>}
-          <div className="sample-link">Just looking around? <button disabled={loading} onClick={() => brief ? setReplace('sample') : sample()}>Explore a sample draft <ArrowRight size={12}/></button><span>Fixed workshop preview · no model call</span></div>
+          <textarea id="request" className="request-input" value={request} maxLength={12000} disabled={loading} onChange={e => setRequest(e.target.value)} placeholder={workshopRequest}/>
+          <div className="input-footer"><span>Your words stay here while you try the example.</span><span>{request.length.toLocaleString()} / 12,000</span></div>
+          <div className="privacy"><LockKeyhole size={16}/><p>Both live actions send the reviewed request to <strong>Groq</strong>. Redact confidential details first. Request text and replies are not logged by this app.</p></div>
+          <button className="primary review-button" disabled={loading || retrySeconds > 0} onClick={() => start('own')}>{loading && !loadingExample ? <><LoaderCircle size={17} className="spin"/>Reviewing request…</> : <><Sparkles size={17}/>Review request<ArrowRight size={17}/></>}</button>
+          <button className="example-button live-example" disabled={loading || retrySeconds > 0} onClick={() => start('example')}>{loading && loadingExample ? <LoaderCircle size={15} className="spin"/> : <Sparkles size={15}/>}Try workshop example<ArrowRight size={14}/></button>
+          {loading && <p className="review-progress" role="status">{loadingExample ? 'Reviewing the workshop example. Your typed request is safe.' : 'Reviewing your request.'} Checking source evidence and open decisions. Groq may need a short wait.</p>}
+          {error && <div className="error" role="alert"><strong>Couldn’t review {lastAttempt.example ? 'the workshop example' : 'the request'}</strong><p>{error}</p><p>Your input and any existing draft are still here.</p>{lastAttempt.source && <button disabled={loading || retrySeconds > 0} onClick={() => void review(lastAttempt.source, lastAttempt.example)}><RotateCcw size={13}/>{retrySeconds > 0 ? `Retry in ${retrySeconds}s` : 'Retry analysis'}</button>}</div>}
+          <div className="sample-link">Prefer to explore without a model call? <button disabled={loading} onClick={() => start('preview')}>Explore a sample draft <ArrowRight size={12}/></button><span>Fixed workshop preview · not live analysis</span></div>
           <div className="source-bottom"><span className="little-fork"><GitFork size={17}/></span><p>Good briefs don’t hide assumptions.<br/><strong>They make the next conversation easier.</strong></p></div>
         </aside>
-
-        <section className="draft-panel" ref={draftRef} aria-label="Draft workspace" aria-busy={loading}>
+        <section className="draft-panel" ref={draftRef} tabIndex={-1} aria-label="Draft workspace" aria-busy={loading}>
           <div className="draft-toolbar"><div className="panel-heading"><span className="section-index">02 / THE WORKING DRAFT</span><span className="draft-tag">{brief ? 'EDITABLE DRAFT' : 'AWAITING REQUEST'}</span></div>
-            <div className="tabs"><button className={tab === 'brief' ? 'selected' : ''} onClick={() => setTab('brief')}><FileText size={15}/>Draft brief</button><button className={tab === 'questions' ? 'selected' : ''} onClick={() => setTab('questions')}><MessageSquare size={15}/>Client questions<span className="tab-count">{openCount}</span></button></div>
+            <div className="tabs" role="tablist" aria-label="Draft views" onKeyDown={event => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 'brief' : event.key === 'End' ? 'questions' : tab === 'brief' ? 'questions' : 'brief'; setTab(next); document.getElementById(`${next}-tab`)?.focus(); }}><button id="brief-tab" role="tab" tabIndex={tab === 'brief' ? 0 : -1} aria-selected={tab === 'brief'} className={tab === 'brief' ? 'selected' : ''} onClick={() => setTab('brief')}><FileText size={15}/>Draft brief</button><button id="questions-tab" role="tab" tabIndex={tab === 'questions' ? 0 : -1} aria-selected={tab === 'questions'} className={tab === 'questions' ? 'selected' : ''} onClick={() => setTab('questions')}><MessageSquare size={15}/>Client questions<span className="tab-count">{open.length}</span></button></div>
           </div>
-          {!brief ? <div className="empty-state"><div className="paper-illustration" aria-hidden="true"><div className="paper-top"><span/><GitFork size={22}/></div><div className="paper-line long"/><div className="paper-line"/><div className="paper-rule"/><div className="paper-check"><Check size={13}/><span/></div><div className="paper-check"><Check size={13}/><span/></div><div className="paper-question"><Split size={16}/> A decision worth asking.</div><div className="floating-tag"><span/>Evidence, attached.</div></div><span className="eyebrow">LESS GUESSWORK. BETTER STARTS.</span><h2>A clear brief starts here.</h2><p>Bring a request. We’ll separate what’s agreed,<br className="desktop-break"/> what’s ambiguous, and what needs a conversation.</p><div className="legend"><span><i className="green"/>Confirmed</span><span><i className="amber"/>Unclear</span><span><i className="gray"/>Missing</span></div><div className="empty-foot"><LockKeyhole size={13}/>You review every decision. Nothing gets sent to the client.</div></div> : <>
-            <div className={`mode-banner ${brief.mode}`}>{brief.mode === 'sample' ? <><HelpCircle size={15}/><span><strong>Workshop preview.</strong> Fixed sample data, not live model analysis.</span></> : <><CheckCheck size={16}/><span>Model-assisted draft · {brief.model} · Evidence checked on server. Review before sharing.</span></>}</div>
-            {tab === 'brief' ? <div className="draft-content"><div className="document-heading"><span className="eyebrow">PROJECT BRIEF / V0.1</span><div className="copy-actions"><button className="copy-button" onClick={() => void copy('questions')}><MessageSquare size={14}/>Copy questions</button><button className="copy-button" onClick={() => void copy('brief')}><Clipboard size={14}/>Copy brief</button></div></div>
+          {!brief ? <div className="empty-state"><div className="paper-illustration" aria-hidden="true"><div className="paper-top"><span/><GitFork size={22}/></div><div className="paper-line long"/><div className="paper-line"/><div className="paper-rule"/><div className="paper-check"><Check size={13}/><span/></div><div className="paper-check"><Check size={13}/><span/></div><div className="paper-question"><Split size={16}/> A decision worth asking.</div><div className="floating-tag"><span/>Evidence, attached.</div></div><span className="eyebrow">LESS GUESSWORK. BETTER STARTS.</span><h2>A clear brief starts here.</h2><p>Review a request. Copy the draft immediately,<br className="desktop-break"/> or clarify a decision before sharing it.</p><div className="legend"><span><i className="green"/>Confirmed</span><span><i className="amber"/>Unclear</span><span><i className="gray"/>Missing</span></div><div className="empty-foot"><LockKeyhole size={13}/>You approve every reply. Nothing is sent to the client.</div></div> : <>
+            <div className={`mode-banner ${brief.mode}`}>{brief.mode === 'sample' ? <><HelpCircle size={15}/><span><strong>Workshop preview.</strong> Fixed sample data, not live model analysis.</span></> : <><CheckCheck size={16}/><span>Live Groq draft · {brief.model} · Review the evidence before sharing.</span></>}</div>
+            {tab === 'brief' ? <div className="draft-content"><div className="document-heading"><span className="eyebrow">PROJECT BRIEF / V0.1</span><div className="copy-actions">{open.length > 0 && <button className="copy-button" onClick={() => void copy('questions')}><MessageSquare size={14}/>Copy questions</button>}{copyButton('primary')}</div></div>
               <label className="sr-only" htmlFor="brief-title">Brief title</label><input id="brief-title" className="title-input" value={brief.title} maxLength={140} onChange={e => setBrief({ ...brief, title: e.target.value })}/>
               <label className="field-label" htmlFor="summary">Overview <span>· edit in place</span></label><textarea id="summary" className="summary-input" value={brief.summary} onChange={e => setBrief({ ...brief, summary: e.target.value })}/>
-              <div className="brief-counts"><span><i className="green"/>{count('confirmed')} confirmed</span><span><i className="amber"/>{count('unclear')} unclear</span><span><i className="gray"/>{count('missing')} missing</span></div>
-              {priority && <div className="priority-decision" onMouseEnter={() => setActiveQuote(priority.quote)} onFocus={() => setActiveQuote(priority.quote)}><div className="margin-heading"><Split size={15}/><span>THE DECISION THAT CHANGES THE BUILD</span></div><p className="annotation-note">{priority.question?.kind === 'scenario' ? 'Two possible behaviors. Neither is agreed until there’s a client reply.' : 'An open detail. Ask the client directly before making it a requirement.'}</p>{questionCard(priority, questions.indexOf(priority))}</div>}
+              <div className="brief-counts"><span><i className="green"/>{count('confirmed')} confirmed</span><span><i className="amber"/>{count('unclear')} unclear</span><span><i className="gray"/>{count('missing')} missing</span><span>{open.length} open {open.length === 1 ? 'question' : 'questions'}</span>{checks.length > 0 && <span>{checks.length} reviewer {checks.length === 1 ? 'check' : 'checks'}</span>}</div>
+              {approved?.resolution && <div className="approval-receipt" aria-label="Approved change"><CheckCheck size={19}/><div><strong>Client reply approved · checklist updated</strong><p>{approved.text}</p><button onClick={() => focusFinding(approved.id)}>View changed item<ArrowRight size={13}/></button></div>{copyButton()}</div>}
+              {allSettled && settledMessage}
+              {priority && <div className="priority-decision" onMouseEnter={() => setActiveQuote(priority.quote)} onFocus={() => setFocusedFindingId(priority.id)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedFindingId(current => current === priority.id ? null : current); }}><div className="margin-heading"><Split size={15}/><span>THE DECISION THAT CHANGES THE BUILD</span></div><p className="annotation-note">{priority.question?.kind === 'scenario' ? 'Two possible behaviors. Neither is agreed until you approve a client reply.' : 'Ask directly. No answer or implementation rule has been assumed.'}</p>{questionCard(priority, questions.indexOf(priority))}</div>}
+              {checks.length > 0 && <div className="reviewer-checks"><h3>{checks.length} {checks.length === 1 ? 'suggestion needs' : 'suggestions need'} your evidence review</h3><p>These are not confirmed requirements or client questions. Check the source or remove the suggestion.</p>{checks.map(item => <button key={item.id} className="copy-button" onClick={() => focusFinding(item.id)}>Review: {item.text.slice(0, 80)}<ArrowRight size={13}/></button>)}</div>}
               {categories.map(category => (count(category) > 0 || category === 'confirmed') && <section key={category} className={`finding-group ${category}`} aria-label={`${labels[category]} findings`}><div className="group-heading"><h3><span className="category-icon">{category === 'confirmed' ? <Check size={13}/> : category === 'unclear' ? <Split size={13}/> : category === 'missing' ? <HelpCircle size={13}/> : <ArrowRight size={13}/>}</span>{labels[category]}<span className="count">{count(category)}</span></h3>{category === 'confirmed' && <span className="group-note">LAUNCH CHECKLIST</span>}{(category === 'deferred' || category === 'excluded') && <span className="group-note">OUTSIDE LAUNCH</span>}</div><p className="group-description">{descriptions[category]}</p>
-                {brief.findings.filter(i => i.category === category).map(item => <div className="finding-card" key={item.id} onMouseEnter={() => setActiveQuote(item.quote)} onFocus={() => setActiveQuote(item.quote)}><div className="finding-line">{category === 'confirmed' && <Check size={16} className="check-marker"/>}<label className="sr-only" htmlFor={item.id}>{labels[category]} wording: {item.text}</label><textarea id={item.id} className="finding-input" value={item.text} rows={2} onChange={e => updateItem(item.id, { text: e.target.value })}/></div>
+                {brief.findings.filter(item => item.category === category).map(item => <article className={`finding-card ${approvedId === item.id ? 'just-approved' : ''}`} id={`finding-${item.id}`} tabIndex={-1} key={item.id} onMouseEnter={() => setActiveQuote(item.quote)} onFocus={() => setFocusedFindingId(item.id)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedFindingId(current => current === item.id ? null : current); }}>
+                  {approvedId === item.id && <div className="updated-label"><CheckCheck size={14}/>Updated checklist item</div>}
+                  {item.reviewerEdited && <div className="edited-label">Reviewer wording · source unchanged</div>}
+                  <div className="finding-line">{category === 'confirmed' && <Check size={16} className="check-marker"/>}<label className="sr-only" htmlFor={item.id}>{labels[category]} wording: {item.text}</label><textarea id={item.id} className="finding-input" value={item.text} rows={2} onChange={e => updateItem(item.id, { text: e.target.value })}/></div>
                   {item.quote ? <blockquote><span>CLIENT’S WORDS</span>“{item.quote}”</blockquote> : <div className="to-confirm">To be confirmed{item.verification === 'unverified' && ' · Evidence not verified'}</div>}
                   <p className="reasoning">{item.reasoning}</p>
                   {item.resolution && <div className="approved-reply"><CheckCheck size={14}/><div><strong>Client clarification · approved</strong><p>“{item.resolution.reply}”</p></div></div>}
-                  {item.question && !item.resolution && <button className="decision-link" onClick={() => { setTab('questions'); draftRef.current?.scrollIntoView({ behavior: 'smooth' }); }}><Split size={13}/>Explore this decision<ArrowRight size={13}/></button>}
-                </div>)}{count(category) === 0 && <p className="muted">No confirmed launch requirements yet.</p>}
+                  {item.question && !item.resolution && <button className="decision-link" onClick={() => { setTab('questions'); draftRef.current?.focus(); }}><MessageSquare size={13}/>Edit question or add a reply<ArrowRight size={13}/></button>}
+                  {item.actionNote && !item.question && !item.resolution && <div className="evidence-action"><p>{item.actionNote}</p><button className="copy-button" onClick={() => { setBrief({ ...brief, findings: brief.findings.filter(finding => finding.id !== item.id) }); setNotice('Unverified suggestion removed.'); }}>Remove suggestion</button></div>}
+                </article>)}{count(category) === 0 && <p className="muted">No confirmed launch requirements yet. {open.length ? 'Review the open questions before sharing.' : 'Check the original request before sharing this draft.'}</p>}
               </section>)}
-              <div className="document-footer"><span>YOUR REVIEW, YOUR CALL.</span><p>Edits stay in this tab until you copy them. Refreshing clears the draft.</p><button className="copy-button" onClick={() => void copy('brief')}><Clipboard size={14}/>Copy brief</button></div>
-            </div> : <div className="questions-content"><div className="document-heading"><span className="eyebrow">03 / RESOLVE THE FORKS</span><button className="copy-button" onClick={() => void copy('questions')}><Clipboard size={14}/>Copy questions</button></div><h2>Ask about the difference.</h2><p className="muted">A practical choice, not another vague question. Edit before sharing, then bring the client’s reply back here.</p>{questions.length === 0 && <div className="no-questions"><CheckCheck size={26}/><h3>No scenario questions to ask.</h3><p>Check the Missing section for any details still to confirm.</p></div>}{questions.map(questionCard)}<div className="privacy reply-privacy"><LockKeyhole size={15}/><p>Client replies stay in this browser tab. Preview uses the reply verbatim; it does not call the model. Copy questions to share them yourself.</p></div></div>}
+              <div className="document-footer"><span>YOUR REVIEW, YOUR CALL.</span><p>You can copy this draft with open questions at any time. Edits stay in this tab; refreshing clears them.</p>{copyButton()}</div>
+            </div> : <div className="questions-content"><div className="document-heading"><span className="eyebrow">RESOLVE THE OPEN DECISIONS</span><div className="copy-actions">{open.length > 0 && <button className="copy-button" onClick={() => void copy('questions')}><Clipboard size={14}/>Copy questions</button>}{copyButton()}</div></div><h2>{open.length ? 'Ask about the difference.' : 'Your next step.'}</h2>{open.length > 0 && <p className="muted">{open.length} open {open.length === 1 ? 'question' : 'questions'}. Edit before sharing, then add the client’s reply. Only approval changes the checklist.</p>}{allSettled && settledMessage}{checks.length > 0 && <div className="reviewer-checks"><h3>Evidence needs your review</h3><p>No client question should be built on an unverified suggestion.</p><button className="copy-button" onClick={() => { setTab('brief'); requestAnimationFrame(() => focusFinding(checks[0].id)); }}>Review source and suggestions<ArrowRight size={13}/></button></div>}{questions.map(questionCard)}<div className="privacy reply-privacy"><LockKeyhole size={15}/><p>Replies stay in this browser tab. Preview uses the reply verbatim, without a model call. Copy questions to share them yourself.</p></div></div>}
           </>}
         </section>
       </div>
       <footer className="site-footer"><span className="footer-brand"><GitFork size={15}/>ScopeFork</span><span>Clear scope. Fewer surprises.</span><span>Built for the conversation before the work.</span></footer>
     </main>
     <div className="toast-region" role="status" aria-live="polite">{notice && <div className="toast"><CheckCheck size={17}/>{notice}</div>}</div>{copyError && <div className="copy-error" role="alert">{copyError}<button onClick={() => setCopyError('')} aria-label="Dismiss clipboard error"><X size={16}/></button></div>}
-    {replace && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="replace-title"><h2 id="replace-title">Start a fresh draft?</h2><p>{replace === 'sample' ? 'The sample will replace the current request and draft.' : 'A successful new analysis will replace this draft.'} Copy your current work first if you want to keep it.</p><div className="modal-actions"><button autoFocus className="copy-button" onClick={() => setReplace(null)}>Keep editing</button><button className="primary" onClick={() => replace === 'sample' ? sample() : void review()}>Start fresh<ArrowRight size={15}/></button></div></div></div>}
+    <dialog ref={dialogRef} className="modal" aria-labelledby="replace-title" onCancel={() => setReplace(null)}><h2 id="replace-title">Start a fresh draft?</h2><p>A new draft will replace the current one. Your typed request stays in its field. Copy the current brief first if you want to keep your draft edits.</p><div className="modal-actions"><button autoFocus className="copy-button" onClick={() => setReplace(null)}>Keep editing</button><button className="primary" onClick={() => replace && launch(replace)}>Start fresh<ArrowRight size={15}/></button></div></dialog>
   </>;
 }
 
-function QuestionCard({ item, index, update, approve, draft, setDraft }: { item: Finding; index: number; update: (patch: Partial<Finding>) => void; approve: (reply: string, text: string) => void; draft: {reply: string; preview: string | null}; setDraft: (value: {reply: string; preview: string | null}) => void }) {
+function QuestionCard({ item, index, update, approve, draft, setDraft }: { item: Finding; index: number; update: (patch: Partial<Finding>) => void; approve: (reply: string, text: string) => void; draft: ReplyDraft; setDraft: (value: ReplyDraft) => void }) {
   const { reply, preview } = draft;
-  const setReply = (reply: string) => setDraft({ ...draft, reply });
-  const setPreview = (preview: string | null) => setDraft({ ...draft, preview });
   const question = item.question!;
-  return <article className={`question-card ${item.resolution ? 'resolved' : ''}`}><div className="question-kicker"><span>{question.kind === 'scenario' ? 'FORK' : 'DIRECT QUESTION'} {String(index + 1).padStart(2, '0')}</span><span>{item.resolution ? 'RESOLVED' : 'NEEDS A DECISION'}</span></div>
-    <label className="field-label" htmlFor={`question-${item.id}`}>{question.kind === 'scenario' ? 'Scenario question' : 'Question for the missing detail'}</label><textarea id={`question-${item.id}`} className="scenario-input" value={question.scenario} disabled={!!item.resolution} onChange={e => update({ question: { ...question, scenario: e.target.value } })}/>
-    {item.quote && <blockquote><span>BASED ON</span>“{item.quote}”</blockquote>}
-    {question.kind === 'scenario' && <div className="options">{question.options.map((option, ix) => <label className="option" key={ix}><span>{String.fromCharCode(65 + ix)}</span><textarea rows={2} aria-label={`Option ${String.fromCharCode(65 + ix)} for fork ${index + 1}`} value={option} disabled={!!item.resolution} onChange={e => update({ question: { ...question, options: question.options.map((o, n) => n === ix ? e.target.value : o) } })}/></label>)}<div className="option other"><span>↳</span>Or tell us another approach.</div></div>}
-    {item.resolution ? <div className="resolution"><CheckCheck size={18}/><div><strong>Clarification approved</strong><p>“{item.resolution.reply}”</p><p className="muted">Only this decision was added to Confirmed. Its original quote is preserved.</p></div></div> : <><div className="reply-header"><MessageSquare size={15}/><h4>Bring back the client’s answer</h4></div><label className="sr-only" htmlFor={`reply-${item.id}`}>Client reply for fork {index + 1}</label><textarea id={`reply-${item.id}`} className="reply-input" value={reply} maxLength={4000} disabled={preview !== null} onChange={e => setReply(e.target.value)} placeholder="Paste their reply — including a different approach…"/>
-    {preview === null ? <button className="preview-button" disabled={!reply.trim()} onClick={() => setPreview(reply)}>Preview change<ArrowRight size={14}/></button> : <div className="change-preview"><span className="eyebrow">PROPOSED CHANGE · NOT APPLIED</span><p>Move only this decision to Confirmed. Approve only if the reply settles it; otherwise go back and clarify.</p><div className="before-after"><span>BEFORE · {labels[item.category]}</span><p>{item.text}</p><span>AFTER · CONFIRMED</span></div><label className="field-label" htmlFor={`proposal-${item.id}`}>Proposed checklist wording</label><textarea id={`proposal-${item.id}`} value={preview} onChange={e => setPreview(e.target.value)}/><p className="retained-note">The original quote, exact client reply, and all other edits will be preserved. Replies stay in this tab; no model call.</p><div className="preview-actions"><button className="copy-button" onClick={() => setPreview(null)}>Back to reply</button><button className="primary" disabled={!preview.trim()} onClick={() => approve(reply, preview.trim())}><Check size={15}/>Approve & apply</button></div></div>}</>}
+  const replyRef = useRef<HTMLTextAreaElement>(null);
+  const proposalRef = useRef<HTMLTextAreaElement>(null);
+  const previewOpen = preview !== null;
+  useEffect(() => { if (previewOpen) proposalRef.current?.focus(); }, [previewOpen]);
+  return <article className={`question-card ${item.resolution ? 'resolved' : ''}`}><div className="question-kicker"><span>{question.kind === 'scenario' ? 'FORK' : 'DIRECT QUESTION'} {String(index + 1).padStart(2, '0')}</span><span>{item.resolution ? 'APPROVED' : 'NEEDS A DECISION'}</span></div>
+    <label className="field-label" htmlFor={`question-${item.id}`}>{question.kind === 'scenario' ? 'Scenario question' : 'Client question'}</label><textarea id={`question-${item.id}`} className="scenario-input" value={question.scenario} disabled={!!item.resolution} onChange={e => update({ question: { ...question, scenario: e.target.value } })}/>
+    {item.quote ? <blockquote><span>BASED ON THE ORIGINAL REQUEST</span>“{item.quote}”</blockquote> : <div className="to-confirm">To be confirmed · not specified in the request</div>}
+    <p className="question-impact"><strong>Why ask?</strong> {item.reasoning}</p>
+    {question.kind === 'scenario' && <div className="options"><span className="possibility-label">Possibilities for discussion · not agreed</span>{question.options.map((option, ix) => <label className="option" key={ix}><span>{String.fromCharCode(65 + ix)}</span><textarea rows={2} aria-label={`Option ${String.fromCharCode(65 + ix)} for fork ${index + 1}`} value={option} disabled={!!item.resolution} onChange={e => update({ question: { ...question, options: question.options.map((value, n) => n === ix ? e.target.value : value) } })}/></label>)}<div className="option other"><span>↳</span>Or tell us another approach.</div></div>}
+    {item.resolution ? <div className="resolution"><CheckCheck size={18}/><div><strong>Clarification approved</strong><p>“{item.resolution.reply}”</p><p className="muted">Changed checklist wording: {item.text}</p></div></div> : !draft.open && !reply && !previewOpen ? <button className="primary add-reply" onClick={() => { setDraft({ ...draft, open: true }); requestAnimationFrame(() => replyRef.current?.focus()); }}><MessageSquare size={15}/>Add client reply</button> : <div className="reply-flow"><div className="reply-header"><MessageSquare size={15}/><h4>Client reply</h4></div><p className="reply-help">Paste their answer, including another approach. Trying the example? You can type a test reply.</p><label className="sr-only" htmlFor={`reply-${item.id}`}>Client reply for question {index + 1}</label><textarea ref={replyRef} id={`reply-${item.id}`} className="reply-input" value={reply} maxLength={4000} disabled={previewOpen} onChange={e => setDraft({ ...draft, reply: e.target.value })} placeholder="Their answer — nothing changes until you approve…"/>
+      {!previewOpen ? <button className="preview-button" disabled={!reply.trim()} onClick={() => setDraft({ ...draft, preview: reply })}>Preview change<ArrowRight size={14}/></button> : <div className="change-preview"><span className="eyebrow">PROPOSED CHANGE · NOT APPLIED</span><p>Only this decision will move to Confirmed. Approve if the reply settles it; otherwise go back and clarify.</p><div className="before-after"><span>BEFORE · {labels[item.category]}</span><p>{item.text}</p><span>AFTER · CONFIRMED</span></div><label className="field-label" htmlFor={`proposal-${item.id}`}>Proposed checklist wording</label><textarea ref={proposalRef} id={`proposal-${item.id}`} value={preview ?? ''} onChange={e => setDraft({ ...draft, preview: e.target.value })}/><p className="retained-note">Original evidence, exact reply, and all unrelated edits will be preserved.</p><div className="preview-actions"><button className="copy-button" onClick={() => { setDraft({ ...draft, preview: null }); requestAnimationFrame(() => replyRef.current?.focus()); }}>Back to reply</button><button className="primary" disabled={!preview?.trim()} onClick={() => approve(reply, preview!.trim())}><Check size={15}/>Approve & apply</button></div></div>}
+    </div>}
   </article>;
 }
 
