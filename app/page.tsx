@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Check, CheckCheck, Clipboard, FileText, GitFork, HelpCircle, LoaderCircle, LockKeyhole, MessageSquare, RotateCcw, Sparkles, Split, X } from 'lucide-react';
-import { applyResolution, categories, copyBrief, copyQuestions, ensureNextActions, openQuestions, priorityQuestion, reviewerChecks, type Brief, type Category, type Finding } from '@/lib/brief';
+import { applyResolution, categories, copyBrief, copyQuestions, ensureNextActions, openQuestions, priorityQuestion, resolutionTarget, reviewerChecks, type Brief, type Category, type Finding } from '@/lib/brief';
 import { workshopPreview, workshopRequest } from '@/lib/sample';
 import { basicReview } from '@/lib/basic-review';
 import { retryAfterSeconds } from '@/lib/retry';
@@ -128,8 +128,9 @@ export default function Home() {
     } catch { setCopyError('Clipboard access was blocked. Allow clipboard access in your browser and try again.'); }
   }
   function approve(id: string, reply: string, text: string) {
+    const targetId = brief ? resolutionTarget(brief, id)?.id : id;
     setBrief(current => current ? applyResolution(current, id, reply, text) : current);
-    setTab('brief'); setApprovedId(id); setNotice('Client reply approved. The changed checklist item is in Confirmed; your other edits are preserved.');
+    setTab('brief'); setApprovedId(targetId ?? id); setNotice('Client reply approved. The changed checklist item is in Confirmed; your other edits are preserved.');
   }
   const count = (category: Category) => brief?.findings.filter(item => item.category === category).length ?? 0;
   const questions = brief?.findings.filter(item => item.question && (item.resolution || item.category === 'unclear' || item.category === 'missing')) ?? [];
@@ -141,7 +142,7 @@ export default function Home() {
   const allSettled = !!brief && open.length === 0 && checks.length === 0;
   const approved = brief?.findings.find(item => item.id === approvedId);
   function questionCard(item: Finding, index: number) {
-    return <QuestionCard key={item.id} item={item} index={index} draft={replyDrafts[item.id] ?? { reply: '', preview: null, open: false }}
+    return <QuestionCard key={item.id} item={item} target={brief ? resolutionTarget(brief, item.id) : undefined} index={index} draft={replyDrafts[item.id] ?? { reply: '', preview: null, open: false }}
       setDraft={value => setReplyDrafts(current => ({ ...current, [item.id]: value }))} update={patch => updateItem(item.id, patch)} approve={(reply, text) => approve(item.id, reply, text)}/>;
   }
   const copyButton = (className = 'copy-button') => <button className={className} onClick={() => void copy('brief')}><Clipboard size={14}/>Copy brief</button>;
@@ -206,7 +207,7 @@ export default function Home() {
   </>;
 }
 
-function QuestionCard({ item, index, update, approve, draft, setDraft }: { item: Finding; index: number; update: (patch: Partial<Finding>) => void; approve: (reply: string, text: string) => void; draft: ReplyDraft; setDraft: (value: ReplyDraft) => void }) {
+function QuestionCard({ item, target, index, update, approve, draft, setDraft }: { item: Finding; target?: Finding; index: number; update: (patch: Partial<Finding>) => void; approve: (reply: string, text: string) => void; draft: ReplyDraft; setDraft: (value: ReplyDraft) => void }) {
   const { reply, preview } = draft;
   const question = item.question!;
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -219,7 +220,7 @@ function QuestionCard({ item, index, update, approve, draft, setDraft }: { item:
     <p className="question-impact"><strong>Why ask?</strong> {item.reasoning}</p>
     {question.kind === 'scenario' && <div className="options"><span className="possibility-label">Possibilities for discussion · not agreed</span>{question.options.map((option, ix) => <label className="option" key={ix}><span>{String.fromCharCode(65 + ix)}</span><textarea rows={2} aria-label={`Option ${String.fromCharCode(65 + ix)} for fork ${index + 1}`} value={option} disabled={!!item.resolution} onChange={e => update({ question: { ...question, options: question.options.map((value, n) => n === ix ? e.target.value : value) } })}/></label>)}<div className="option other"><span>↳</span>Or tell us another approach.</div></div>}
     {item.resolution ? <div className="resolution"><CheckCheck size={18}/><div><strong>Clarification approved</strong><p>“{item.resolution.reply}”</p><p className="muted">Changed checklist wording: {item.text}</p></div></div> : !draft.open && !reply && !previewOpen ? <button className="primary add-reply" onClick={() => { setDraft({ ...draft, open: true }); requestAnimationFrame(() => replyRef.current?.focus()); }}><MessageSquare size={15}/>Add client reply</button> : <div className="reply-flow"><div className="reply-header"><MessageSquare size={15}/><h4>Client reply</h4></div><p className="reply-help">Paste their answer, including another approach. Trying the example? You can type a test reply.</p><label className="sr-only" htmlFor={`reply-${item.id}`}>Client reply for question {index + 1}</label><textarea ref={replyRef} id={`reply-${item.id}`} className="reply-input" value={reply} maxLength={4000} disabled={previewOpen} onChange={e => setDraft({ ...draft, reply: e.target.value })} placeholder="Their answer — nothing changes until you approve…"/>
-      {!previewOpen ? <button className="preview-button" disabled={!reply.trim()} onClick={() => setDraft({ ...draft, preview: reply })}>Preview change<ArrowRight size={14}/></button> : <div className="change-preview"><span className="eyebrow">PROPOSED CHANGE · NOT APPLIED</span><p>Only this decision will move to Confirmed. Approve if the reply settles it; otherwise go back and clarify.</p><div className="before-after"><span>BEFORE · {labels[item.category]}</span><p>{item.text}</p><span>AFTER · CONFIRMED</span></div><label className="field-label" htmlFor={`proposal-${item.id}`}>Proposed checklist wording</label><textarea ref={proposalRef} id={`proposal-${item.id}`} value={preview ?? ''} onChange={e => setDraft({ ...draft, preview: e.target.value })}/><p className="retained-note">Original evidence, exact reply, and all unrelated edits will be preserved.</p><div className="preview-actions"><button className="copy-button" onClick={() => { setDraft({ ...draft, preview: null }); requestAnimationFrame(() => replyRef.current?.focus()); }}>Back to reply</button><button className="primary" disabled={!preview?.trim()} onClick={() => approve(reply, preview!.trim())}><Check size={15}/>Approve & apply</button></div></div>}
+      {!previewOpen ? <button className="preview-button" disabled={!reply.trim()} onClick={() => setDraft({ ...draft, preview: reply })}>Preview change<ArrowRight size={14}/></button> : <div className="change-preview"><span className="eyebrow">PROPOSED CHANGE · NOT APPLIED</span><p>{target && target.id !== item.id ? 'Update this existing confirmed requirement. No extra deliverable will be added.' : 'Only this decision will move to Confirmed.'} Approve if the reply settles it; otherwise go back and clarify.</p><div className="before-after"><span>BEFORE · {labels[target?.category ?? item.category]}</span><p>{target?.text ?? item.text}</p><span>AFTER · CONFIRMED</span></div><label className="field-label" htmlFor={`proposal-${item.id}`}>Proposed checklist wording</label><textarea ref={proposalRef} id={`proposal-${item.id}`} value={preview ?? ''} onChange={e => setDraft({ ...draft, preview: e.target.value })}/><p className="retained-note">Original evidence, exact reply, and all unrelated edits will be preserved.</p><div className="preview-actions"><button className="copy-button" onClick={() => { setDraft({ ...draft, preview: null }); requestAnimationFrame(() => replyRef.current?.focus()); }}>Back to reply</button><button className="primary" disabled={!preview?.trim()} onClick={() => approve(reply, preview!.trim())}><Check size={15}/>Approve & apply</button></div></div>}
     </div>}
   </article>;
 }

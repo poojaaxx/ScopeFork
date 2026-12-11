@@ -31,7 +31,7 @@ test('forced 429: actual-input mobile basic review resolves, approves, edits and
   await page.getByLabel('Proposed checklist wording').fill('Require approval for off-site equipment reservations only.');
   await page.getByRole('button', { name: 'Approve & apply', exact: true }).click();
   await expect(page.locator('.just-approved')).toBeFocused();
-  await expect(confirmed.locator('.finding-card')).toHaveCount(3);
+  await expect(confirmed.locator('.finding-card')).toHaveCount(2);
   await confirmed.locator('textarea').first().fill('Employees can reserve shared equipment, wording reviewed.');
   await page.getByRole('button', { name: 'Copy brief', exact: true }).first().click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());

@@ -14,8 +14,9 @@ export function basicReview(source: string): Brief {
   const passages = source.split(/(?<=[.!?;])\s+|\r?\n/).map(p => p.trim()).filter(Boolean);
   const findings: Finding[] = [];
   const add = (quote: string, category: Finding['category'], reasoning: string, text = quote, question?: string, reviewRequired = false) => {
-    findings.push({ id: crypto.randomUUID(), text, category, quote, reasoning, verification: 'exact', question: question ? { kind: 'direct', scenario: question, options: [] } : null,
-      ...(reviewRequired ? { reviewRequired: true, actionNote: 'Read this original passage and edit its wording or remove it. Basic rules cannot confidently interpret it.' } : {}) });
+    const item: Finding = { id: crypto.randomUUID(), text, category, quote, reasoning, verification: 'exact', question: question ? { kind: 'direct', scenario: question, options: [] } : null,
+      ...(reviewRequired ? { reviewRequired: true, actionNote: 'Read this original passage and edit its wording or remove it. Basic rules cannot confidently interpret it.' } : {}) };
+    findings.push(item); return item;
   };
   for (const passage of passages) {
     // Preserve every character of every quote, including long unknown passages.
@@ -27,10 +28,11 @@ export function basicReview(source: string): Brief {
     const partial = passage.match(subset);
     const qualifiers = [...passage.matchAll(vague)];
     const stated = commitment.test(passage) || !!partial;
+    let requirementId: string | undefined;
     if (stated) {
       // Do not label the vague adjective itself as an agreed implementation.
       const concrete = qualifiers.reduce((text, match) => text.replace(match[0], ''), passage).replace(/ {2,}/g, ' ').replace(/\s+([.!?,])/g, '$1').trim();
-      add(passage, 'confirmed', 'An explicit commitment or constraint in the source. Basic rules do not infer additional behavior.', concrete);
+      requirementId = add(passage, 'confirmed', 'An explicit commitment or constraint in the source. Basic rules do not infer additional behavior.', concrete).id;
     } else if (!qualifiers.length) {
       add(passage, 'unclear', 'Basic rules cannot safely classify this passage.', passage, undefined, true);
     }
@@ -48,7 +50,7 @@ export function basicReview(source: string): Brief {
         && actionWords.length > 0 && actionWords.every(word => words(other).includes(word)));
       if (!/\b(if|when|only|for)\b/i.test(action) && !settled) {
         const question = `Which ${subject} ${verb} ${action}?`;
-        add(passage, 'unclear', 'The request states that a subset needs this step, but does not identify the subset.', question, question);
+        add(passage, 'unclear', 'The request states that a subset needs this step, but does not identify the subset.', question, question).requirementId = requirementId;
       }
     }
   }

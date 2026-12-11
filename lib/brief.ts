@@ -26,6 +26,8 @@ export type Finding = z.infer<typeof findingSchema> & {
   reviewerEdited?: boolean;
   actionNote?: string;
   reviewRequired?: boolean;
+  // An explicitly generated refinement of this requirement, not a quote match.
+  requirementId?: string;
   resolution?: { reply: string; approvedText: string; originalText: string; originalCategory: Category };
 };
 export type Brief = { title: string; summary: string; source: string; findings: Finding[]; mode: 'live' | 'sample' | 'basic'; model?: string; provider?: 'Groq'; providerResponseIds?: string[]; structuredOutputModes?: Array<'json_schema' | 'json_object'>; rateLimitWaits?: Array<{ retryAfterSeconds: number; waitedMs: number }>; priorityFindingId?: string };
@@ -82,10 +84,18 @@ export function validateFindings(raw: unknown, source: string, id: () => string)
   });
 }
 
+export function resolutionTarget(brief: Brief, id: string): Finding | undefined {
+  const decision = brief.findings.find(item => item.id === id && item.question && !item.resolution);
+  if (!decision) return;
+  return brief.findings.find(item => item.id === decision.requirementId && item.id !== id && item.category === 'confirmed' && !item.resolution) ?? decision;
+}
+
 export function applyResolution(brief: Brief, id: string, reply: string, approvedText: string): Brief {
   if (!reply.trim() || !approvedText.trim()) return brief;
-  return { ...brief, findings: brief.findings.map(item => item.id === id && item.question && !item.resolution ? {
-    ...item, text: approvedText, category: 'confirmed',
+  const decision = brief.findings.find(item => item.id === id), target = resolutionTarget(brief, id);
+  if (!decision || !target) return brief;
+  return { ...brief, findings: brief.findings.filter(item => target.id === id || item.id !== id).map(item => item.id === target.id ? {
+    ...item, text: approvedText, category: 'confirmed', question: decision.question,
     resolution: { reply, approvedText, originalText: item.text, originalCategory: item.category },
   } : item) };
 }
