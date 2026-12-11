@@ -71,10 +71,12 @@ test('live retry keeps an edited basic draft until explicit replacement approval
   const item = page.getByRole('region', { name: 'Confirmed findings', exact: true }).locator('textarea').first();
   await item.fill('Manual equipment edit to keep.');
   await page.getByRole('button', { name: 'Retry live analysis', exact: true }).click({ timeout: 8000 });
-  await expect(page.getByRole('dialog')).toBeVisible(); await expect(item).toHaveValue('Manual equipment edit to keep.');
+  await expect(page.getByRole('dialog')).not.toBeVisible(); await expect(item).toHaveValue('Manual equipment edit to keep.');
+  await page.getByRole('button', { name: 'Inspect live review', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
   await expect(item).toHaveValue('Manual equipment edit to keep.');
-  await page.getByRole('button', { name: 'Review live result', exact: true }).click();
+  await page.getByRole('button', { name: 'Inspect live review', exact: true }).click();
   await page.getByRole('button', { name: 'Replace with live draft', exact: true }).click();
   await expect(page.locator('.mode-banner.live')).toContainText('mocked-test-only'); expect(calls).toBe(2);
 });

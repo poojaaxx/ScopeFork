@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { workshopPreview, workshopRequest } from '../lib/sample';
+import { acceptLiveCandidate } from './helpers';
 
 test('workshop preview: evidence, edit, reply preview, approve and copy', async ({ page }) => {
   await page.goto('/');
@@ -59,6 +60,7 @@ test('blank input, provider failure and successful retry preserve request (mocke
   await expect(page.locator('.error[role="alert"]')).toContainText('Provider unavailable');
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue(workshopRequest);
   await page.getByRole('button', { name: 'Retry analysis' }).click();
+  await acceptLiveCandidate(page);
   await expect(page.getByLabel('Brief title', { exact: true })).toHaveValue('Workshop booking page');
   expect(calls).toBe(2);
 });
@@ -71,6 +73,7 @@ test('already-settled decision and portfolio UI using mocked API fixtures', asyn
   await page.route('**/api/analyze', route => route.fulfill({ json: settled }));
   await page.goto('/'); await page.getByLabel('Client request', { exact: true }).fill(settled.source);
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
+  await acceptLiveCandidate(page);
   await expect(page.getByLabel('Scenario question', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Confirmed findings', exact: true }).locator('.finding-card')).toHaveCount(4);
   await page.unroute('**/api/analyze');
@@ -84,6 +87,7 @@ test('already-settled decision and portfolio UI using mocked API fixtures', asyn
   await page.getByLabel('Client request', { exact: true }).fill(portfolio.source);
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
   await page.getByRole('button', { name: 'Start fresh' }).click();
+  await acceptLiveCandidate(page);
   await expect(page.getByLabel('Brief title', { exact: true })).toHaveValue('Portfolio website');
   const unclear = page.getByRole('region', { name: 'Unclear findings', exact: true });
   await expect(unclear.locator('blockquote')).toHaveCount(2);
@@ -108,7 +112,7 @@ test('Groq retry interval disables analysis and preserves input (mocked API)', a
   await page.route('**/api/analyze', route => route.fulfill({ status: 429, headers: { 'Retry-After': '3' }, json: { code: 'MODEL_RATE_LIMITED', retryAfterSeconds: 3, error: 'Groq rate limited this request. Wait 3 seconds.' } }));
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
   await expect(page.getByRole('button', { name: /Retry live analysis in/ })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Review request', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Review request', exact: true })).toBeEnabled();
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue(workshopRequest);
   await expect(page.getByRole('button', { name: 'Retry live analysis', exact: true })).toBeEnabled({ timeout: 7000 });
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue(workshopRequest);

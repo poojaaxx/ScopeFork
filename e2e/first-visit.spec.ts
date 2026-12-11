@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { workshopPreview, workshopRequest } from '../lib/sample';
+import { acceptLiveCandidate } from './helpers';
 
 test('one-click live entry uses the example and keeps a typed request safe (mocked provider)', async ({ page }) => {
   const own = 'Employees can book shared equipment. Some bookings need approval.';
@@ -8,6 +9,8 @@ test('one-click live entry uses the example and keeps a typed request safe (mock
   await page.goto('/'); await page.getByLabel('Client request', { exact: true }).fill(own);
   await expect(page.locator('.privacy').first()).toContainText('Groq');
   await page.getByRole('button', { name: 'Try workshop example', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Basic review · processed in this browser', exact: true })).toBeVisible();
+  await acceptLiveCandidate(page);
   await expect(page.getByLabel('Brief title')).toHaveValue('Workshop booking page');
   expect(submitted).toEqual([workshopRequest]);
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue(own);
@@ -22,6 +25,7 @@ test('an unclear survivor with a filtered question remains actionable and copyab
   await page.route('**/api/analyze', route => route.fulfill({ json: brief }));
   await page.goto('/'); await page.getByLabel('Client request', { exact: true }).fill(workshopRequest);
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
+  await acceptLiveCandidate(page);
   await expect(page.getByRole('region', { name: 'Unclear findings' })).toContainText('opened place');
   await expect(page.getByRole('tab', { name: /Client questions/ })).toContainText('1');
   await expect(page.locator('.priority-decision')).toContainText('opened place');
@@ -39,6 +43,7 @@ for (const empty of [false, true]) test(`${empty ? 'empty' : 'fully settled'} dr
   await page.route('**/api/analyze', route => route.fulfill({ json: brief }));
   await page.goto('/'); await page.getByLabel('Client request', { exact: true }).fill(workshopRequest);
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
+  await acceptLiveCandidate(page);
   await expect(page.getByText(empty ? 'No findings in this draft.' : 'No open decisions in this draft.')).toBeVisible();
   await page.getByRole('tab', { name: /Client questions/ }).click();
   await expect(page.getByRole('button', { name: 'Copy questions', exact: true })).toHaveCount(0);
@@ -57,6 +62,7 @@ test('provider failure leaves fixed preview available without replacing the type
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue('My original project request.');
   await expect(page.getByRole('button', { name: 'Retry analysis', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Explore a sample draft' }).click();
+  await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
   await expect(page.locator('.mode-banner.sample')).toContainText('not live model analysis');
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue('My original project request.'); expect(calls).toBe(1);
 });

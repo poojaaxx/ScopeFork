@@ -38,7 +38,7 @@ Open http://127.0.0.1:3000. Restart after changing environment variables. For a 
 
 Drafts and replies remain in the current browser tab's memory. Refreshing clears them. Replies are not sent to the model. Copy questions to share them yourself; the app has no email integration.
 
-When Groq returns HTTP 429, the browser immediately creates **Basic review · processed in this browser** from the actual submitted text. Conservative language rules retain exact quotes, separate deferred scope, flag vague wording and ask which cases qualify for an unspecified subset rule. Unknown passages remain for reviewer judgement. This is not model analysis and cannot interpret every workflow. Editing, reply approval and copying are available during the retry countdown. A successful live retry asks before replacing the current draft.
+Every review immediately creates **Basic review · processed in this browser** from the submitted text, then starts one live Groq analysis in the background. Conservative language rules retain exact quotes, separate deferred scope, flag vague wording and ask which cases qualify for an unspecified subset rule. Unknown passages remain for reviewer judgement. This is not model analysis and cannot interpret every workflow. Editing, reply approval and copying work while the live response is pending or rate-limited. **Live review ready** offers a read-only inspection of the candidate; replacement requires approval. A 429 keeps the existing draft and honours Retry-After. Starting another request or the fixed preview cancels the previous browser fetch and ignores any late response.
 
 **Explore a sample draft** is a separately labelled fixed workshop fixture. It makes no model call and is never substituted for the submitted request.
 
