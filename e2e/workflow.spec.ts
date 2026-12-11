@@ -107,9 +107,9 @@ test('Groq retry interval disables analysis and preserves input (mocked API)', a
   await page.getByLabel('Client request', { exact: true }).fill(workshopRequest);
   await page.route('**/api/analyze', route => route.fulfill({ status: 429, headers: { 'Retry-After': '3' }, json: { code: 'MODEL_RATE_LIMITED', retryAfterSeconds: 3, error: 'Groq rate limited this request. Wait 3 seconds.' } }));
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Retry in/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /Retry live analysis in/ })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Review request', exact: true })).toBeDisabled();
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue(workshopRequest);
-  await expect(page.getByRole('button', { name: 'Retry analysis', exact: true })).toBeEnabled({ timeout: 7000 });
+  await expect(page.getByRole('button', { name: 'Retry live analysis', exact: true })).toBeEnabled({ timeout: 7000 });
   await expect(page.getByLabel('Client request', { exact: true })).toHaveValue(workshopRequest);
 });

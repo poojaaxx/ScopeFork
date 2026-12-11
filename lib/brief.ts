@@ -25,14 +25,16 @@ export type Finding = z.infer<typeof findingSchema> & {
   verification: 'exact' | 'unverified' | 'missing';
   reviewerEdited?: boolean;
   actionNote?: string;
+  reviewRequired?: boolean;
   resolution?: { reply: string; approvedText: string; originalText: string; originalCategory: Category };
 };
-export type Brief = { title: string; summary: string; source: string; findings: Finding[]; mode: 'live' | 'sample'; model?: string; provider?: 'Groq'; providerResponseIds?: string[]; structuredOutputModes?: Array<'json_schema' | 'json_object'>; rateLimitWaits?: Array<{ retryAfterSeconds: number; waitedMs: number }>; priorityFindingId?: string };
+export type Brief = { title: string; summary: string; source: string; findings: Finding[]; mode: 'live' | 'sample' | 'basic'; model?: string; provider?: 'Groq'; providerResponseIds?: string[]; structuredOutputModes?: Array<'json_schema' | 'json_object'>; rateLimitWaits?: Array<{ retryAfterSeconds: number; waitedMs: number }>; priorityFindingId?: string };
 
 export const isOpenFinding = (item: Finding) => !item.resolution && (item.category === 'unclear' || item.category === 'missing');
 export function ensureNextActions(findings: Finding[]): Finding[] {
   const actions = findings.map(item => {
     if (!isOpenFinding(item)) return item.resolution ? item : { ...item, question: null };
+    if (item.reviewRequired) return { ...item, question: null };
     if (item.verification === 'unverified') return { ...item, question: null, actionNote: 'Review the source before using this unverified suggestion, or remove it.' };
     if (item.question && (item.question.kind !== 'scenario' || item.category === 'unclear')) return item;
     const topic = item.text.trim().replace(/^(?:please\s+)?(?:clarify|confirm|decide|determine)\s+/i, '').replace(/^(?:no(?: specification of)?|missing)\s+/i, '').replace(/\s+(?:provided|specified)\.?$/i, '').replace(/[.!?]+$/, '').slice(0, 470) || 'this decision';
@@ -90,20 +92,20 @@ export function applyResolution(brief: Brief, id: string, reply: string, approve
 
 export function copyBrief(brief: Brief): string {
   const names: Record<Category, string> = { confirmed: 'Confirmed launch checklist', unclear: 'Unclear — decisions open', missing: 'Missing — to be confirmed', deferred: 'Deferred — outside launch', excluded: 'Explicit exclusions — outside launch' };
-  return [brief.title, brief.mode === 'sample' ? 'WORKSHOP PREVIEW — fixture, not live model analysis' : `Model-assisted draft (${brief.model ?? 'configured model'}) — reviewer edits included`, '', brief.summary, ...categories.flatMap(category => [
+  return [brief.title, brief.mode === 'sample' ? 'WORKSHOP PREVIEW — fixture, not live model analysis' : brief.mode === 'basic' ? 'Basic review · processed in this browser — rules, not live model analysis' : `Model-assisted draft (${brief.model ?? 'configured model'}) — reviewer edits included`, '', brief.summary, ...categories.flatMap(category => [
     '', names[category], ...brief.findings.filter(i => i.category === category).flatMap(i => [
       `${category === 'confirmed' ? '[ ]' : '-'} ${i.text}${category === 'missing' ? ' — To be confirmed' : ''}`,
       ...(i.reviewerEdited ? ['  Wording edited by reviewer; source evidence unchanged.'] : []),
       ...(i.quote ? [`  Original quote: “${i.quote}”`] : []),
       ...(isOpenFinding(i) && i.question ? [`  Open question: ${i.question.scenario}`, ...i.question.options.map(option => `  Possibility, not agreed: ${option}`)] : []),
-      ...(isOpenFinding(i) && !i.question ? ['  Reviewer check: evidence needs review before sharing.'] : []),
+      ...(isOpenFinding(i) && !i.question ? [`  Reviewer check: ${i.actionNote ?? 'evidence needs review before sharing.'}`] : []),
       ...(i.resolution ? [`  Client reply: “${i.resolution.reply}”`, '  Change approved by reviewer.'] : []),
     ]),
   ]), '', 'Original request', brief.source].join('\n');
 }
 export function copyQuestions(brief: Brief): string {
   const open = openQuestions(brief);
-  return [ `Questions for ${brief.title}`, ...(brief.mode === 'sample' ? ['WORKSHOP PREVIEW — fixture, not live model analysis'] : []), ...open.flatMap((i, n) => [
+  return [ `Questions for ${brief.title}`, ...(brief.mode === 'sample' ? ['WORKSHOP PREVIEW — fixture, not live model analysis'] : brief.mode === 'basic' ? ['Basic review · processed in this browser — not live model analysis'] : []), ...open.flatMap((i, n) => [
     '', `${n + 1}. ${i.question!.scenario}`, ...i.question!.options.map((o, ix) => `   ${String.fromCharCode(65 + ix)}. ${o}`), ...(i.question!.kind === 'scenario' ? ['   Or tell us another approach.'] : []),
   ]), ...(open.length ? [] : ['No open questions.'])].join('\n');
 }

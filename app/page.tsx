@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { ArrowRight, Check, CheckCheck, Clipboard, FileText, GitFork, HelpCircle, LoaderCircle, LockKeyhole, MessageSquare, RotateCcw, Sparkles, Split, X } from 'lucide-react';
 import { applyResolution, categories, copyBrief, copyQuestions, ensureNextActions, openQuestions, priorityQuestion, reviewerChecks, type Brief, type Category, type Finding } from '@/lib/brief';
 import { workshopPreview, workshopRequest } from '@/lib/sample';
+import { basicReview } from '@/lib/basic-review';
+import { retryAfterSeconds } from '@/lib/retry';
 
 const labels: Record<Category, string> = { confirmed: 'Confirmed', unclear: 'Unclear', missing: 'Missing', deferred: 'Deferred', excluded: 'Excluded' };
 const descriptions: Record<Category, string> = {
@@ -26,13 +28,16 @@ export default function Home() {
   const [tab, setTab] = useState<'brief' | 'questions'>('brief');
   const [notice, setNotice] = useState('');
   const [copyError, setCopyError] = useState('');
-  const [replace, setReplace] = useState<Entry | null>(null);
+  const [replace, setReplace] = useState<Entry | 'live' | null>(null);
+  const [pendingLive, setPendingLive] = useState<Brief | null>(null);
+  const [rateLimited, setRateLimited] = useState(false);
   const [activeQuote, setActiveQuote] = useState<string | null>(null);
   const [focusedFindingId, setFocusedFindingId] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, ReplyDraft>>({});
   const [approvedId, setApprovedId] = useState<string | null>(null);
   const [reviewVersion, setReviewVersion] = useState(0);
   const draftRef = useRef<HTMLElement>(null);
+  const basicHeadingRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!notice) return;
@@ -47,9 +52,9 @@ export default function Home() {
   }, [retrySeconds]);
   useEffect(() => {
     if (!reviewVersion) return;
-    draftRef.current?.focus({ preventScroll: true });
-    draftRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [reviewVersion]);
+    (brief?.mode === 'basic' ? basicHeadingRef.current : draftRef.current)?.focus({ preventScroll: true });
+    draftRef.current?.scrollIntoView({ behavior: 'instant', block: 'start' });
+  }, [reviewVersion, brief?.mode]);
   useEffect(() => {
     if (replace) dialogRef.current?.showModal(); else dialogRef.current?.close();
   }, [replace]);
@@ -66,18 +71,29 @@ export default function Home() {
     setBrief(current => current ? { ...current, findings: current.findings.map(item => item.id === id ? { ...item, ...patch, ...(patch.text !== undefined ? { reviewerEdited: true } : {}) } : item) } : null);
   }
   function showDraft(data: Brief, nextEntry: Entry) {
+    setPendingLive(null);
     setBrief({ ...data, findings: ensureNextActions(data.findings) }); setEntry(nextEntry); setTab('brief');
     setReplyDrafts({}); setActiveQuote(null); setFocusedFindingId(null); setApprovedId(null); setReviewVersion(version => version + 1);
   }
-  async function review(source: string, example = false) {
+  async function review(source: string, example = false, retrying = false) {
     if (retrySeconds > 0 || loading) return;
     if (!source.trim()) { setLastAttempt({ source: '', example }); setError('Paste a client request to get started.'); document.getElementById('request')?.focus(); return; }
     setLastAttempt({ source, example }); setLoading(true); setLoadingExample(example); setError(''); setReplace(null); setNotice('');
     try {
       const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: source }) });
       const data = await response.json();
-      if (response.status === 429) setRetrySeconds(Math.max(1, Number(data.retryAfterSeconds) || 60));
+      if (response.status === 429) {
+        const bodyDelay = Number(data.retryAfterSeconds);
+        const headerDelay = retryAfterSeconds(response.headers.get('Retry-After') ?? (Number.isFinite(bodyDelay) && bodyDelay > 0 ? String(bodyDelay) : null));
+        setRetrySeconds(Math.max(headerDelay, Number.isFinite(bodyDelay) ? Math.ceil(bodyDelay) : 0));
+        setRateLimited(true);
+        if (!retrying) showDraft(basicReview(source), example ? 'example' : 'own');
+        setNotice('Basic review ready. You can edit, resolve questions and copy now.');
+        return;
+      }
       if (!response.ok) throw new Error(data.error || 'Analysis failed. Please retry.');
+      if (retrying && brief) { setPendingLive(data as Brief); setReplace('live'); return; }
+      setRateLimited(false);
       showDraft(data as Brief, example ? 'example' : 'own');
       setNotice('Draft ready. Review the source, copy the brief, or answer the priority question.');
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not connect. Your request is still here. Please retry.'); }
@@ -89,7 +105,7 @@ export default function Home() {
   }
   function launch(nextEntry: Entry) {
     setReplace(null);
-    if (nextEntry === 'preview') { showDraft(workshopPreview(), 'preview'); setError(''); setNotice('Fixed workshop preview loaded. No model call was made.'); }
+    if (nextEntry === 'preview') { showDraft(workshopPreview(), 'preview'); setRateLimited(false); setError(''); setNotice('Fixed workshop preview loaded. No model call was made.'); }
     else void review(nextEntry === 'example' ? workshopRequest : request, nextEntry === 'example');
   }
   async function copy(kind: 'brief' | 'questions') {
@@ -137,7 +153,7 @@ export default function Home() {
           <button className="primary review-button" disabled={loading || retrySeconds > 0} onClick={() => start('own')}>{loading && !loadingExample ? <><LoaderCircle size={17} className="spin"/>Reviewing request…</> : <><Sparkles size={17}/>Review request<ArrowRight size={17}/></>}</button>
           <button className="example-button live-example" disabled={loading || retrySeconds > 0} onClick={() => start('example')}>{loading && loadingExample ? <LoaderCircle size={15} className="spin"/> : <Sparkles size={15}/>}Try workshop example<ArrowRight size={14}/></button>
           {loading && <p className="review-progress" role="status">{loadingExample ? 'Reviewing the workshop example. Your typed request is safe.' : 'Reviewing your request.'} Checking source evidence and open decisions. Groq may need a short wait.</p>}
-          {error && <div className="error" role="alert"><strong>Couldn’t review {lastAttempt.example ? 'the workshop example' : 'the request'}</strong><p>{error}</p><p>Your input and any existing draft are still here.</p>{lastAttempt.source && <button disabled={loading || retrySeconds > 0} onClick={() => void review(lastAttempt.source, lastAttempt.example)}><RotateCcw size={13}/>{retrySeconds > 0 ? `Retry in ${retrySeconds}s` : 'Retry analysis'}</button>}</div>}
+          {error && <div className="error" role="alert"><strong>Couldn’t review {lastAttempt.example ? 'the workshop example' : 'the request'}</strong><p>{error}</p><p>Your input and any existing draft are still here.</p>{lastAttempt.source && <button disabled={loading || retrySeconds > 0} onClick={() => void review(lastAttempt.source, lastAttempt.example, !!brief)}><RotateCcw size={13}/>{retrySeconds > 0 ? `Retry in ${retrySeconds}s` : 'Retry analysis'}</button>}</div>}
           <div className="sample-link">Prefer to explore without a model call? <button disabled={loading} onClick={() => start('preview')}>Explore a sample draft <ArrowRight size={12}/></button><span>Fixed workshop preview · not live analysis</span></div>
           <div className="source-bottom"><span className="little-fork"><GitFork size={17}/></span><p>Good briefs don’t hide assumptions.<br/><strong>They make the next conversation easier.</strong></p></div>
         </aside>
@@ -146,7 +162,8 @@ export default function Home() {
             <div className="tabs" role="tablist" aria-label="Draft views" onKeyDown={event => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 'brief' : event.key === 'End' ? 'questions' : tab === 'brief' ? 'questions' : 'brief'; setTab(next); document.getElementById(`${next}-tab`)?.focus(); }}><button id="brief-tab" role="tab" tabIndex={tab === 'brief' ? 0 : -1} aria-selected={tab === 'brief'} className={tab === 'brief' ? 'selected' : ''} onClick={() => setTab('brief')}><FileText size={15}/>Draft brief</button><button id="questions-tab" role="tab" tabIndex={tab === 'questions' ? 0 : -1} aria-selected={tab === 'questions'} className={tab === 'questions' ? 'selected' : ''} onClick={() => setTab('questions')}><MessageSquare size={15}/>Client questions<span className="tab-count">{open.length}</span></button></div>
           </div>
           {!brief ? <div className="empty-state"><div className="paper-illustration" aria-hidden="true"><div className="paper-top"><span/><GitFork size={22}/></div><div className="paper-line long"/><div className="paper-line"/><div className="paper-rule"/><div className="paper-check"><Check size={13}/><span/></div><div className="paper-check"><Check size={13}/><span/></div><div className="paper-question"><Split size={16}/> A decision worth asking.</div><div className="floating-tag"><span/>Evidence, attached.</div></div><span className="eyebrow">LESS GUESSWORK. BETTER STARTS.</span><h2>A clear brief starts here.</h2><p>Review a request. Copy the draft immediately,<br className="desktop-break"/> or clarify a decision before sharing it.</p><div className="legend"><span><i className="green"/>Confirmed</span><span><i className="amber"/>Unclear</span><span><i className="gray"/>Missing</span></div><div className="empty-foot"><LockKeyhole size={13}/>You approve every reply. Nothing is sent to the client.</div></div> : <>
-            <div className={`mode-banner ${brief.mode}`}>{brief.mode === 'sample' ? <><HelpCircle size={15}/><span><strong>Workshop preview.</strong> Fixed sample data, not live model analysis.</span></> : <><CheckCheck size={16}/><span>Live Groq draft · {brief.model} · Review the evidence before sharing.</span></>}</div>
+            <div className={`mode-banner ${brief.mode}`}>{brief.mode === 'sample' ? <><HelpCircle size={15}/><span><strong>Workshop preview.</strong> Fixed sample data, not live model analysis.</span></> : brief.mode === 'basic' ? <><FileText size={16}/><div><h2 ref={basicHeadingRef} tabIndex={-1}>Basic review · processed in this browser</h2><p>Conservative rules, not live model analysis. Check the source before sharing.</p></div></> : <><CheckCheck size={16}/><span>Live Groq draft · {brief.model} · Review the evidence before sharing.</span></>}</div>
+            {rateLimited && <div className="basic-recovery" role="status"><p>Live analysis is temporarily busy. You can review and edit your request below.</p>{pendingLive ? <button className="copy-button" onClick={() => setReplace('live')}>Review live result</button> : <button className="copy-button" disabled={loading || retrySeconds > 0} onClick={() => void review(lastAttempt.source, lastAttempt.example, true)}><RotateCcw size={13}/>Retry live analysis{retrySeconds > 0 ? ` in ${retrySeconds}s` : ''}</button>}<span>{pendingLive ? 'Live analysis is ready. Your current draft stays until you approve replacing it.' : retrySeconds > 0 ? `Live retry available in ${retrySeconds} seconds. Editing and copying are available now.` : 'Live retry is optional. Your current draft stays until you approve replacing it.'}</span></div>}
             {tab === 'brief' ? <div className="draft-content"><div className="document-heading"><span className="eyebrow">PROJECT BRIEF / V0.1</span><div className="copy-actions">{open.length > 0 && <button className="copy-button" onClick={() => void copy('questions')}><MessageSquare size={14}/>Copy questions</button>}{copyButton('primary')}</div></div>
               <label className="sr-only" htmlFor="brief-title">Brief title</label><input id="brief-title" className="title-input" value={brief.title} maxLength={140} onChange={e => setBrief({ ...brief, title: e.target.value })}/>
               <label className="field-label" htmlFor="summary">Overview <span>· edit in place</span></label><textarea id="summary" className="summary-input" value={brief.summary} onChange={e => setBrief({ ...brief, summary: e.target.value })}/>
@@ -154,7 +171,7 @@ export default function Home() {
               {approved?.resolution && <div className="approval-receipt" aria-label="Approved change"><CheckCheck size={19}/><div><strong>Client reply approved · checklist updated</strong><p>{approved.text}</p><button onClick={() => focusFinding(approved.id)}>View changed item<ArrowRight size={13}/></button></div>{copyButton()}</div>}
               {allSettled && settledMessage}
               {priority && <div className="priority-decision" onMouseEnter={() => setActiveQuote(priority.quote)} onFocus={() => setFocusedFindingId(priority.id)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedFindingId(current => current === priority.id ? null : current); }}><div className="margin-heading"><Split size={15}/><span>THE DECISION THAT CHANGES THE BUILD</span></div><p className="annotation-note">{priority.question?.kind === 'scenario' ? 'Two possible behaviors. Neither is agreed until you approve a client reply.' : 'Ask directly. No answer or implementation rule has been assumed.'}</p>{questionCard(priority, questions.indexOf(priority))}</div>}
-              {checks.length > 0 && <div className="reviewer-checks"><h3>{checks.length} {checks.length === 1 ? 'suggestion needs' : 'suggestions need'} your evidence review</h3><p>These are not confirmed requirements or client questions. Check the source or remove the suggestion.</p>{checks.map(item => <button key={item.id} className="copy-button" onClick={() => focusFinding(item.id)}>Review: {item.text.slice(0, 80)}<ArrowRight size={13}/></button>)}</div>}
+              {checks.length > 0 && <div className="reviewer-checks"><h3>{checks.length} {checks.length === 1 ? 'passage needs' : 'passages need'} your judgement</h3><p>These are not confirmed requirements or client questions. Read the source and edit or remove the passage.</p>{checks.map(item => <button key={item.id} className="copy-button" onClick={() => focusFinding(item.id)}>Review: {item.text.slice(0, 80)}<ArrowRight size={13}/></button>)}</div>}
               {categories.map(category => (count(category) > 0 || category === 'confirmed') && <section key={category} className={`finding-group ${category}`} aria-label={`${labels[category]} findings`}><div className="group-heading"><h3><span className="category-icon">{category === 'confirmed' ? <Check size={13}/> : category === 'unclear' ? <Split size={13}/> : category === 'missing' ? <HelpCircle size={13}/> : <ArrowRight size={13}/>}</span>{labels[category]}<span className="count">{count(category)}</span></h3>{category === 'confirmed' && <span className="group-note">LAUNCH CHECKLIST</span>}{(category === 'deferred' || category === 'excluded') && <span className="group-note">OUTSIDE LAUNCH</span>}</div><p className="group-description">{descriptions[category]}</p>
                 {brief.findings.filter(item => item.category === category).map(item => <article className={`finding-card ${approvedId === item.id ? 'just-approved' : ''}`} id={`finding-${item.id}`} tabIndex={-1} key={item.id} onMouseEnter={() => setActiveQuote(item.quote)} onFocus={() => setFocusedFindingId(item.id)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedFindingId(current => current === item.id ? null : current); }}>
                   {approvedId === item.id && <div className="updated-label"><CheckCheck size={14}/>Updated checklist item</div>}
@@ -164,7 +181,7 @@ export default function Home() {
                   <p className="reasoning">{item.reasoning}</p>
                   {item.resolution && <div className="approved-reply"><CheckCheck size={14}/><div><strong>Client clarification · approved</strong><p>“{item.resolution.reply}”</p></div></div>}
                   {item.question && !item.resolution && <button className="decision-link" onClick={() => { setTab('questions'); draftRef.current?.focus(); }}><MessageSquare size={13}/>Edit question or add a reply<ArrowRight size={13}/></button>}
-                  {item.actionNote && !item.question && !item.resolution && <div className="evidence-action"><p>{item.actionNote}</p><button className="copy-button" onClick={() => { setBrief({ ...brief, findings: brief.findings.filter(finding => finding.id !== item.id) }); setNotice('Unverified suggestion removed.'); }}>Remove suggestion</button></div>}
+                  {item.actionNote && !item.question && !item.resolution && <div className="evidence-action"><p>{item.actionNote}</p><button className="copy-button" onClick={() => { setBrief({ ...brief, findings: brief.findings.filter(finding => finding.id !== item.id) }); setNotice('Passage removed from this draft.'); }}>{item.reviewRequired ? 'Remove passage' : 'Remove suggestion'}</button></div>}
                 </article>)}{count(category) === 0 && <p className="muted">No confirmed launch requirements yet. {open.length ? 'Review the open questions before sharing.' : 'Check the original request before sharing this draft.'}</p>}
               </section>)}
               <div className="document-footer"><span>YOUR REVIEW, YOUR CALL.</span><p>You can copy this draft with open questions at any time. Edits stay in this tab; refreshing clears them.</p>{copyButton()}</div>
@@ -175,7 +192,7 @@ export default function Home() {
       <footer className="site-footer"><span className="footer-brand"><GitFork size={15}/>ScopeFork</span><span>Clear scope. Fewer surprises.</span><span>Built for the conversation before the work.</span></footer>
     </main>
     <div className="toast-region" role="status" aria-live="polite">{notice && <div className="toast"><CheckCheck size={17}/>{notice}</div>}</div>{copyError && <div className="copy-error" role="alert">{copyError}<button onClick={() => setCopyError('')} aria-label="Dismiss clipboard error"><X size={16}/></button></div>}
-    <dialog ref={dialogRef} className="modal" aria-labelledby="replace-title" onCancel={() => setReplace(null)}><h2 id="replace-title">Start a fresh draft?</h2><p>A new draft will replace the current one. Your typed request stays in its field. Copy the current brief first if you want to keep your draft edits.</p><div className="modal-actions"><button autoFocus className="copy-button" onClick={() => setReplace(null)}>Keep editing</button><button className="primary" onClick={() => replace && launch(replace)}>Start fresh<ArrowRight size={15}/></button></div></dialog>
+    <dialog ref={dialogRef} className="modal" aria-labelledby="replace-title" onCancel={() => setReplace(null)}><h2 id="replace-title">{replace === 'live' ? 'Replace your draft with live analysis?' : 'Start a fresh draft?'}</h2><p>{replace === 'live' ? 'Live analysis is ready. Replacing this draft will discard its edits and approved replies. Copy your current brief first, or keep editing it.' : 'A new draft will replace the current one. Your typed request stays in its field. Copy the current brief first if you want to keep your draft edits.'}</p><div className="modal-actions"><button autoFocus className="copy-button" onClick={() => { setReplace(null); if (pendingLive) setNotice('Live result kept for later. Your draft is unchanged.'); }}>Keep editing</button><button className="primary" onClick={() => { if (replace === 'live' && pendingLive) { showDraft(pendingLive, lastAttempt.example ? 'example' : 'own'); setPendingLive(null); setRateLimited(false); setReplace(null); } else if (replace && replace !== 'live') launch(replace); }}>{replace === 'live' ? 'Replace with live draft' : 'Start fresh'}<ArrowRight size={15}/></button></div></dialog>
   </>;
 }
 

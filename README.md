@@ -38,14 +38,16 @@ Open http://127.0.0.1:3000. Restart after changing environment variables. For a 
 
 Drafts and replies remain in the current browser tab's memory. Refreshing clears them. Replies are not sent to the model. Copy questions to share them yourself; the app has no email integration.
 
-**Explore a sample draft** is a separately labelled fixed workshop fixture. It makes no model call and is never used as an API fallback.
+When Groq returns HTTP 429, the browser immediately creates **Basic review · processed in this browser** from the actual submitted text. Conservative language rules retain exact quotes, separate deferred scope, flag vague wording and ask which cases qualify for an unspecified subset rule. Unknown passages remain for reviewer judgement. This is not model analysis and cannot interpret every workflow. Editing, reply approval and copying are available during the retry countdown. A successful live retry asks before replacing the current draft.
+
+**Explore a sample draft** is a separately labelled fixed workshop fixture. It makes no model call and is never substituted for the submitted request.
 
 ## Analysis and privacy
 
 - The Node.js API keeps the Groq key server-side, validates input and disables response caching.
 - Groq Chat Completions performs structured extraction, a focused decision review and an independent semantic audit. Supported models use strict JSON schemas. If Groq rejects a generation, one fresh JSON-mode attempt is allowed, with the same Zod validation. Rejected output is never accepted.
 - Exact quotes must occur in the source. Surrounding-sentence checks keep deferred/negative scope out of confirmed launch scope. The audit needs an exact answer quote before closing an open question.
-- Short rate limits wait for Groq's interval and resume the failed stage. Longer waits return a countdown while preserving input.
+- Rate limits return immediately to the browser, preserving the provider's Retry-After interval. Local basic review stays editable while a secondary live retry counts down; no automatic retry is sent.
 - The application does not log request text, replies, credentials or SDK payloads, and does not persist client content. Requests and candidate findings are sent to Groq; the provider's own retention policy applies.
 - Semantic correctness still depends on the model. The reviewer must verify the draft before sharing it.
 

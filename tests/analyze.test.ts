@@ -151,20 +151,13 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     await expect(analyzeRequest('Build a website.')).rejects.toMatchObject({ status: 429 });
     expect(parse).toHaveBeenCalledTimes(1);
   });
-  it('waits the full Groq interval and resumes the failed stage without repeating completed analysis', async () => {
-    vi.useFakeTimers();
+  it('surfaces even a short rate limit immediately for browser review without silently retrying', async () => {
     const sample = workshopPreview();
     parse.mockResolvedValueOnce(response({ title: sample.title, findings: sample.findings }))
       .mockRejectedValueOnce({ status: 429, headers: new Headers({ 'retry-after': '2' }) })
       .mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(audit(sample.findings.length));
-    const pending = analyzeRequest(workshopRequest);
-    await vi.advanceTimersByTimeAsync(1999);
+    await expect(analyzeRequest(workshopRequest)).rejects.toMatchObject({ status: 429 });
     expect(parse).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(100);
-    const brief = await pending;
-    expect(parse).toHaveBeenCalledTimes(4);
     expect(parse.mock.calls.filter(([args]) => args.response_format.json_schema?.name === 'scope_findings')).toHaveLength(1);
-    expect(brief.rateLimitWaits?.[0]).toMatchObject({ retryAfterSeconds: 2 });
-    expect(brief.rateLimitWaits![0].waitedMs).toBeGreaterThanOrEqual(2000);
   });
 });
