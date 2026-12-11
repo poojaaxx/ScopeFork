@@ -5,7 +5,7 @@ vi.mock('openai', () => ({ default: class { constructor(options: unknown) { clie
 import { analyzeRequest } from '../lib/analyze';
 
 function response<T>(data: T) { const payload = typeof data === 'object' && data !== null && 'findings' in data ? { languageFlags: [], ...data } : typeof data === 'object' && data !== null && 'decision' in data ? { knownRules: [], openAspect: 'none', ...data } : data; return { id: 'test-only-response', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] }; }
-function auditData(n: number) { return { checks: Array.from({ length: n }, (_, index) => ({ index, disposition: 'supported', reason: 'Supported by request.', questionAlreadySettled: false, settledAnswerQuote: null as string | null, findingAlreadySettled: false, findingAnswerQuote: null as string | null, replacementQuestion: null as unknown })) }; }
+function auditData(n: number) { return { checks: Array.from({ length: n }, (_, index) => ({ index, disposition: 'supported', reason: 'Supported by request.', questionAlreadySettled: false, settledAnswerQuote: null as string | null, findingAlreadySettled: false, findingAnswerQuote: null as string | null, questionNeedsRewrite: false, duplicateOfIndex: null as number | null, replacementQuestion: null as unknown })) }; }
 function audit(n: number) { return response(auditData(n)); }
 beforeEach(() => { parse.mockReset(); clientOptions.mockReset(); vi.stubEnv('GROQ_API_KEY', 'test-only-groq'); vi.stubEnv('GROQ_MODEL', 'openai/gpt-oss-20b'); vi.stubEnv('OPENAI_API_KEY', ''); });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -19,6 +19,7 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     expect(brief.findings.find(i => i.category === 'deferred')!.text).toContain('payments');
     expect(clientOptions).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'test-only-groq', baseURL: 'https://api.groq.com/openai/v1', maxRetries: 0, logLevel: 'off' }));
     expect(parse.mock.calls.every(([args]) => args.response_format.type === 'json_schema' && args.response_format.json_schema.strict === true)).toBe(true);
+    expect(parse.mock.calls.every(([args]) => args.messages.filter((message: { role: string }) => message.role === 'system').length === 1 && args.messages.at(-1).role === 'user')).toBe(true);
     expect(brief.provider).toBe('Groq');
   });
   it('drops allocation scenario when the audit finds it already settled', async () => {
@@ -86,6 +87,42 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     parse.mockResolvedValueOnce({ choices: [{ finish_reason: 'length', message: { content: '{}' } }] });
     await expect(analyzeRequest(workshopRequest)).rejects.toThrow('INVALID_MODEL_OUTPUT');
   });
+  it('rewrites an abstract subset scenario into an email-ready criterion question, preserving its exact quote', async () => {
+    const source = 'Some members need an induction.';
+    const item = { text: 'The subset is unspecified.', category: 'unclear', quote: source, reasoning: 'Missing criterion.', question: { kind: 'scenario', scenario: 'What does some mean in this statement?', options: ['A subset of members', 'An unspecified number of members'] } };
+    const a = auditData(1); a.checks[0].questionNeedsRewrite = true; a.checks[0].replacementQuestion = { kind: 'direct', scenario: 'Which members need an induction?', options: [] };
+    parse.mockResolvedValueOnce(response({ title: 'Members', findings: [item] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings[0].quote).toBe(source); expect(brief.findings[0].question).toEqual(a.checks[0].replacementQuestion);
+  });
+  it('consolidates duplicate questions without removing the confirmed feature or independent decisions', async () => {
+    const source = 'Some applications require review.';
+    const item = { text: 'Clarify the review criterion.', category: 'unclear', quote: source, reasoning: 'Criterion absent.', question: { kind: 'direct', scenario: 'Which applications require review?', options: [] } };
+    const actor = { ...item, text: 'Clarify who reviews.', question: { ...item.question, scenario: 'Who should review these applications?' } };
+    const a = auditData(4); a.checks[2].duplicateOfIndex = 1;
+    parse.mockResolvedValueOnce(response({ title: 'Applications', findings: [{ ...item, category: 'confirmed', text: source, question: null }, item, { ...item, text: 'What does some mean?' }, actor] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings).toHaveLength(3); expect(brief.findings[0].category).toBe('confirmed');
+    expect(brief.findings.filter(f => f.question).map(f => f.question?.scenario)).toEqual([item.question.scenario, actor.question.scenario]);
+  });
+  it('consolidates the same rewritten criterion question when one quote is a fragment of its full evidence', async () => {
+    const source = 'Some members need an induction.';
+    const item = { text: 'Which members need an induction?', category: 'unclear', quote: source, reasoning: 'Criterion absent.', question: { kind: 'direct', scenario: 'Which members need an induction?', options: [] } };
+    const a = auditData(2); a.checks[0].duplicateOfIndex = 1;
+    parse.mockResolvedValueOnce(response({ title: 'Members', findings: [{ ...item, quote: 'Some' }, item] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings).toHaveLength(1); expect(brief.findings[0].quote).toBe(source);
+  });
+  it('transfers the email-ready question before removing a duplicate demoted to Missing', async () => {
+    const source = 'Some members need an induction.';
+    const item = { text: source, category: 'unclear', quote: source, reasoning: 'Criterion absent.', question: null };
+    const question = { kind: 'direct', scenario: 'Which members need an induction?', options: [] };
+    const a = auditData(2); a.checks[1].disposition = 'missing'; a.checks[1].duplicateOfIndex = 0;
+    parse.mockResolvedValueOnce(response({ title: 'Members', findings: [item] })).mockResolvedValueOnce(response({ decision: { ...item, question } })).mockResolvedValueOnce(response(a));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings).toHaveLength(1); expect(brief.findings[0].quote).toBe(source); expect(brief.findings[0].question).toEqual(question);
+    expect(brief.priorityFindingId).toBe(brief.findings[0].id);
+  });
   it('semantic audit demotes a valid quote that does not entail the claim', async () => {
     const a = auditData(1); a.checks[0].disposition = 'missing';
     parse.mockResolvedValueOnce(response({ title: 'Website', findings: [{ text: 'Build 12 pages by Friday.', category: 'confirmed', quote: 'website', reasoning: 'Candidate.', question: null }] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
@@ -98,6 +135,13 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     await expect(analyzeRequest('Build a website.')).rejects.toThrow();
     expect(parse.mock.calls[0][0].response_format).toEqual({ type: 'json_object' });
   });
+  it('uses validated JSON mode up front for the 120b decision stage without changing the other stages', async () => {
+    vi.stubEnv('GROQ_MODEL', 'openai/gpt-oss-120b'); const sample = workshopPreview();
+    parse.mockResolvedValueOnce(response({ title: sample.title, findings: sample.findings })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(audit(sample.findings.length));
+    const brief = await analyzeRequest(workshopRequest);
+    expect(brief.structuredOutputModes).toEqual(['json_schema', 'json_object', 'json_schema']);
+    expect(parse).toHaveBeenCalledTimes(3); expect(parse.mock.calls[1][0].messages[0].content).toContain('Schema:');
+  });
   it('keeps a grounded unanswered decision actionable when audit classifies it as Missing', async () => {
     const source = 'Some requests need approval.';
     const item = { text: 'Which requests need approval?', category: 'unclear', quote: source, reasoning: 'The criterion is unstated.', question: { kind: 'direct', scenario: 'Which requests need approval?', options: [] } };
@@ -105,6 +149,19 @@ describe('server analysis with mocked provider responses (not live analysis)', (
     parse.mockResolvedValueOnce(response({ title: 'Requests', findings: [item] })).mockResolvedValueOnce(response({ decision: null })).mockResolvedValueOnce(response(a));
     const brief = await analyzeRequest(source);
     expect(brief.findings[0].verification).toBe('missing'); expect(brief.findings[0].question?.scenario).toBe(item.text);
+  });
+  it('keeps a focused exact quote when consolidating the same question previously extracted without evidence', async () => {
+    const source = 'Some members need an induction.';
+    const item = { text: 'Which members need an induction?', category: 'missing', quote: null, reasoning: 'Criterion absent.', question: { kind: 'direct', scenario: 'Which members need an induction?', options: [] } };
+    parse.mockResolvedValueOnce(response({ title: 'Members', findings: [item] })).mockResolvedValueOnce(response({ decision: { ...item, category: 'unclear', quote: source } })).mockResolvedValueOnce(audit(1));
+    const brief = await analyzeRequest(source);
+    expect(brief.findings).toHaveLength(1); expect(brief.findings[0].quote).toBe(source); expect(brief.findings[0].verification).toBe('exact');
+  });
+  it('rejects an unanchored focused decision instead of silently discarding its scenario', async () => {
+    const source = 'Allow users to join a queue.';
+    const item = { text: 'Allow users to join a queue.', category: 'confirmed', quote: source, reasoning: 'Explicit feature.', question: null };
+    parse.mockResolvedValueOnce(response({ title: 'Queue', findings: [item] })).mockResolvedValueOnce(response({ decision: { ...item, category: 'unclear', quote: null, question: { kind: 'direct', scenario: 'How should the queue advance?', options: [] } } }));
+    await expect(analyzeRequest(source)).rejects.toThrow(); expect(parse).toHaveBeenCalledTimes(2);
   });
   it('does not treat an unsupported assumption as a grounded missing decision', async () => {
     const source = 'Some requests need approval.';
