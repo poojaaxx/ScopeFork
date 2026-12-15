@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { followUp } from './follow-ups';
 
 export const categories = ['confirmed', 'unclear', 'missing', 'deferred', 'excluded'] as const;
 export type Category = typeof categories[number];
@@ -28,9 +29,19 @@ export type Finding = z.infer<typeof findingSchema> & {
   reviewRequired?: boolean;
   // An explicitly generated refinement of this requirement, not a quote match.
   requirementId?: string;
-  resolution?: { reply: string; approvedText: string; originalText: string; originalCategory: Category };
+  quotes?: string[];
+  conflict?: { alternatives: string[] };
+  parentDecisionId?: string;
+  answerEvidence?: string;
+  resolution?: { decisionId?: string; reply: string; approvedText: string; originalText: string; originalCategory: Category };
 };
-export type Brief = { title: string; summary: string; source: string; findings: Finding[]; mode: 'live' | 'sample' | 'basic'; model?: string; provider?: 'Groq'; providerResponseIds?: string[]; structuredOutputModes?: Array<'json_schema' | 'json_object'>; rateLimitWaits?: Array<{ retryAfterSeconds: number; waitedMs: number }>; priorityFindingId?: string };
+export type DecisionRecord = {
+  id: string; questionId: string; question: string; reply: string;
+  targetId: string; before: Finding; decisionBefore: Finding;
+  targetIndex: number; questionIndex: number; afterText: string;
+  parentDecisionId?: string; status: 'active' | 'undone';
+};
+export type Brief = { history?: DecisionRecord[]; title: string; summary: string; source: string; findings: Finding[]; mode: 'live' | 'sample' | 'basic'; model?: string; provider?: 'Groq'; providerResponseIds?: string[]; structuredOutputModes?: Array<'json_schema' | 'json_object'>; rateLimitWaits?: Array<{ retryAfterSeconds: number; waitedMs: number }>; priorityFindingId?: string };
 
 export const isOpenFinding = (item: Finding) => !item.resolution && (item.category === 'unclear' || item.category === 'missing');
 export function ensureNextActions(findings: Finding[]): Finding[] {
@@ -94,11 +105,46 @@ export function applyResolution(brief: Brief, id: string, reply: string, approve
   if (!reply.trim() || !approvedText.trim()) return brief;
   const decision = brief.findings.find(item => item.id === id), target = resolutionTarget(brief, id);
   if (!decision || !target) return brief;
-  return { ...brief, findings: brief.findings.filter(item => target.id === id || item.id !== id).map(item => item.id === target.id ? {
-    ...item, text: approvedText, category: 'confirmed', question: decision.question,
-    resolution: { reply, approvedText, originalText: item.text, originalCategory: item.category },
-  } : item) };
+  const record: DecisionRecord = {
+    id: crypto.randomUUID(), questionId: id, question: decision.question!.scenario, reply,
+    targetId: target.id, before: structuredClone(target), decisionBefore: structuredClone(decision),
+    targetIndex: brief.findings.indexOf(target), questionIndex: brief.findings.indexOf(decision),
+    afterText: approvedText, parentDecisionId: decision.parentDecisionId, status: 'active',
+  };
+  const findings = brief.findings.filter(item => target.id === id || item.id !== id).map(item => item.id === target.id ? {
+    ...item, text: approvedText, category: 'confirmed' as const, question: decision.question,
+    resolution: { decisionId: record.id, reply, approvedText, originalText: item.text, originalCategory: item.category },
+  } : item);
+  const next = { ...brief, findings, history: [...(brief.history ?? []), record] };
+  const follow = followUp(next, record);
+  return follow ? { ...next, findings: [...findings, follow] } : next;
 }
+
+export function undoImpact(brief: Brief, id: string): DecisionRecord[] {
+  const selected = brief.history?.find(record => record.id === id && record.status === 'active');
+  if (!selected) return [];
+  const ids = new Set([id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const record of brief.history ?? []) {
+      if (record.status === 'active' && record.parentDecisionId && ids.has(record.parentDecisionId) && !ids.has(record.id)) {
+        ids.add(record.id); changed = true;
+      }
+    }
+  }
+  return (brief.history ?? []).filter(record => ids.has(record.id) && record.status === 'active');
+}
+export function undoDecision(brief: Brief, id: string): Brief {
+  const impact = undoImpact(brief, id), record = impact.find(item => item.id === id);
+  if (!record) return brief;
+  const ids = new Set(impact.map(item => item.id));
+  const findings = brief.findings.filter(item => !(item.parentDecisionId && ids.has(item.parentDecisionId)) && item.id !== record.targetId && item.id !== record.questionId);
+  findings.splice(Math.min(record.targetIndex, findings.length), 0, structuredClone(record.before));
+  if (record.targetId !== record.questionId) findings.splice(Math.min(record.questionIndex, findings.length), 0, structuredClone(record.decisionBefore));
+  return { ...brief, findings, history: brief.history?.map(item => ids.has(item.id) ? { ...item, status: 'undone' } : item) };
+}
+export const sourceQuotes = (item: Finding): string[] => item.quotes ?? (item.quote ? [item.quote] : []);
 
 export function copyBrief(brief: Brief): string {
   const names: Record<Category, string> = { confirmed: 'Confirmed launch checklist', unclear: 'Unclear — decisions open', missing: 'Missing — to be confirmed', deferred: 'Deferred — outside launch', excluded: 'Explicit exclusions — outside launch' };
@@ -106,7 +152,9 @@ export function copyBrief(brief: Brief): string {
     '', names[category], ...brief.findings.filter(i => i.category === category).flatMap(i => [
       `${category === 'confirmed' ? '[ ]' : '-'} ${i.text}${category === 'missing' ? ' — To be confirmed' : ''}`,
       ...(i.reviewerEdited ? ['  Wording edited by reviewer; source evidence unchanged.'] : []),
-      ...(i.quote ? [`  Original quote: “${i.quote}”`] : []),
+      ...sourceQuotes(i).map(quote => '  Original quote: “' + quote + '”'),
+      ...(i.answerEvidence ? ['  Based on approved client reply: “' + i.answerEvidence + '”'] : []),
+      ...(isOpenFinding(i) && i.conflict ? i.conflict.alternatives.map(text => '  Conflicting alternative, not agreed: ' + text) : []),
       ...(isOpenFinding(i) && i.question ? [`  Open question: ${i.question.scenario}`, ...i.question.options.map(option => `  Possibility, not agreed: ${option}`)] : []),
       ...(isOpenFinding(i) && !i.question ? [`  Reviewer check: ${i.actionNote ?? 'evidence needs review before sharing.'}`] : []),
       ...(i.resolution ? [`  Client reply: “${i.resolution.reply}”`, '  Change approved by reviewer.'] : []),
