@@ -1,3 +1,5 @@
+import { handoverFinding } from './handover';
+import { guardConflicts, passagesOf, quantityFacts } from './conflicts';
 import { ensureNextActions, priorityQuestion, type Brief, type Finding } from './brief';
 
 // Local, deliberately limited language rules. Unknown passages stay visible for
@@ -11,7 +13,8 @@ const subset = /\bsome\s+(.{1,120}?)\s+(need|require|needs|requires)\s+(.{1,150}
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 export function basicReview(source: string): Brief {
-  const passages = source.split(/(?<=[.!?;])\s+|\r?\n/).map(p => p.trim()).filter(Boolean);
+  const passages = passagesOf(source);
+  const quantities = quantityFacts(source);
   const findings: Finding[] = [];
   const add = (quote: string, category: Finding['category'], reasoning: string, text = quote, question?: string, reviewRequired = false) => {
     const item: Finding = { id: crypto.randomUUID(), text, category, quote, reasoning, verification: 'exact', question: question ? { kind: 'direct', scenario: question, options: [] } : null,
@@ -27,7 +30,7 @@ export function basicReview(source: string): Brief {
     }
     const partial = passage.match(subset);
     const qualifiers = [...passage.matchAll(vague)];
-    const stated = commitment.test(passage) || !!partial;
+    const stated = commitment.test(passage) || !!partial || quantities.some(f => f.quote === passage);
     let requirementId: string | undefined;
     if (stated) {
       // Do not label the vague adjective itself as an agreed implementation.
@@ -54,7 +57,9 @@ export function basicReview(source: string): Brief {
       }
     }
   }
+  const handover = handoverFinding(source);
+  if (handover) findings.push(handover);
   const brief: Brief = { title: 'Project brief', source, mode: 'basic', findings: ensureNextActions(findings), summary: findings.filter(f => f.category === 'confirmed').map(f => f.text).join(' ') };
   brief.priorityFindingId = priorityQuestion(brief)?.id;
-  return brief;
+  return guardConflicts(brief);
 }

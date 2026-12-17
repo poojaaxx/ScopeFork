@@ -50,7 +50,7 @@ test('forced 429: unseen domain and settled workshop use their own evidence and 
   await expect(page.locator('.priority-decision .scenario-input')).toHaveValue('Which donations require a receipt?');
   await expect(page.getByRole('region', { name: 'Deferred findings', exact: true })).toContainText('recurring donations');
   await expect(page.getByRole('region', { name: 'Confirmed findings', exact: true })).not.toContainText('recurring');
-  await page.reload();
+  page.once('dialog', dialog => dialog.accept()); await page.reload();
   await page.getByLabel('Client request', { exact: true }).fill(`${workshopRequest} Invite the first person and confirm their place only after they accept.`);
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
   await expect(page.getByText('No open decisions in this draft.', { exact: true })).toBeVisible();

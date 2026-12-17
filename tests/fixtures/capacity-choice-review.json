@@ -1,0 +1,63 @@
+{
+  "title": "Booking Page Requirements for Pottery Workshop",
+  "source": "Build a booking page for our pottery workshop. The workshop has 20 places. The same workshop has 30 places. Visitors can join a waiting list when it fills up. Add online payments after launch.",
+  "findings": [
+    {
+      "text": "Build a booking page for our pottery workshop.",
+      "category": "confirmed",
+      "quote": "Build a booking page for our pottery workshop.",
+      "reasoning": "The client explicitly requests the creation of a booking page, which is a clear launch feature.",
+      "question": null,
+      "id": "01613ce1-6212-4bc6-8232-e851fae11aa4",
+      "verification": "exact"
+    },
+    {
+      "text": "The workshop has 20 places.",
+      "category": "confirmed",
+      "quote": "The workshop has 20 places.",
+      "reasoning": "The client states a specific capacity, establishing a confirmed constraint.",
+      "question": null,
+      "id": "d00a9412-6209-4d62-8d5d-5065e7b90202",
+      "verification": "exact"
+    },
+    {
+      "text": "Visitors can join a waiting list when it fills up.",
+      "category": "confirmed",
+      "quote": "Visitors can join a waiting list when it fills up.",
+      "reasoning": "The client explicitly requests a waiting‑list feature for when the workshop reaches capacity.",
+      "question": null,
+      "id": "1120eda8-d793-4c77-840a-6b0917970ace",
+      "verification": "exact"
+    },
+    {
+      "text": "Add online payments after launch.",
+      "category": "deferred",
+      "quote": "Add online payments after launch.",
+      "reasoning": "The online payment integration is specified to occur after the initial launch, so it is a deferred task.",
+      "question": null,
+      "id": "616c3e1f-12c2-4e6f-aa00-2bdbc0f4fecd",
+      "verification": "exact"
+    },
+    {
+      "text": "Clarify which capacity limit applies to the pottery workshop.",
+      "category": "unclear",
+      "quote": "The same workshop has 30 places.",
+      "reasoning": "Selection rule for capacity not defined.",
+      "question": {
+        "kind": "scenario",
+        "scenario": "Which capacity limit should we apply for the pottery workshop?",
+        "options": [
+          "20 places",
+          "30 places"
+        ]
+      },
+      "id": "88b0951a-7142-4959-8852-c6416637d7a8",
+      "verification": "exact"
+    }
+  ],
+  "summary": "Build a booking page for our pottery workshop. The workshop has 20 places. Visitors can join a waiting list when it fills up.",
+  "mode": "live",
+  "model": "captured-choice-fixture",
+  "provider": "Groq",
+  "priorityFindingId": "88b0951a-7142-4959-8852-c6416637d7a8"
+}

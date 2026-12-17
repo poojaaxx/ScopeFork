@@ -6,3 +6,17 @@
 /* Local review stays usable while the provider is busy. */
 .mode-banner.basic{align-items:flex-start;background:#f3f3e9;color:#485847}.mode-banner.basic h2{font:600 14px/1.5 'DM Sans',Arial,sans-serif;margin:0}.mode-banner.basic p{margin:4px 0 0;font-size:12px;line-height:1.6}.basic-recovery{padding:16px 28px;background:#faf7ec;border-bottom:1px solid var(--line);font-size:13px;line-height:1.7}.basic-recovery p{margin:0 0 10px}.basic-recovery>span{display:block;margin-top:8px;font-size:11px;color:#687369}.basic-recovery button:disabled{opacity:.65;cursor:wait}.mode-banner.basic h2:focus{outline:2px solid #1d6053;outline-offset:4px}@media(max-width:600px){.basic-recovery{padding:14px 18px}.mode-banner.basic h2{font-size:13px}}
 .live-candidate{max-height:45vh;overflow:auto;text-align:left;border-block:1px solid var(--line);padding:12px 0;margin:15px 0}.live-candidate article{padding:12px;border:1px solid var(--line);margin:10px 0;border-radius:4px}.live-candidate article strong{font-size:11px;color:var(--teal)}.live-candidate article p,.live-candidate blockquote{font-size:12px;overflow-wrap:anywhere}.live-candidate blockquote{margin:8px 0;border-left:2px solid #dbd5ac;padding-left:12px}.basic-recovery>p svg{display:inline-block;vertical-align:middle}.modal{max-height:90vh;overflow:auto}
+
+/* Round 3 keeps decisions within the annotated document. */
+.history-card { border:1px solid var(--border, #dcded8); padding:20px; margin:18px 0; border-radius:8px; overflow-wrap:anywhere; }
+.history-card h3 { font-size:17px; line-height:1.5; margin:12px 0; }
+.history-card p, .dependent-question p { overflow-wrap:anywhere; }
+.history-card blockquote { border-left:2px solid #b2c5b7; margin:12px 0; padding-left:12px; }
+.dependent-question { margin-top:20px; border-top:1px solid #dcded8; padding-top:14px; }
+.dependent-question h4 { margin:0 0 12px; color:#425d4d; }
+.conflict-choices { display:grid; gap:8px; margin:14px 0; }
+.conflict-choices button { white-space:normal; text-align:left; line-height:1.5; }
+@media(max-width:600px) { .tabs { flex-wrap:wrap; } .tabs button { font-size:11px; padding:10px 8px; } .history-card { padding:14px; } }
+
+.session-note { font-size:11px; line-height:1.7; color:var(--muted); margin:12px 0 6px; }
+.draft-session { margin:0; padding:8px 28px; border-bottom:1px solid var(--line); }
