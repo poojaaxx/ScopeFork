@@ -1,0 +1,82 @@
+import choice from '../tests/fixtures/capacity-choice-review.json';
+import { test, expect } from '@playwright/test';
+import captured from '../tests/fixtures/capacity-focused-review.json';
+for (const mobile of [false,true]) test('accepted capacity-focused provider fixture retains all Round 3 controls '+(mobile?'mobile':'desktop'), async ({page})=>{
+  if(mobile) await page.setViewportSize({width:390,height:844});
+  await page.route('**/api/analyze',r=>r.fulfill({json:mobile?choice:captured}));
+  await page.goto('/');await page.getByLabel('Client request',{exact:true}).fill(captured.source);
+  await page.getByRole('button',{name:'Review request',exact:true}).click();
+  await page.getByRole('button',{name:'Inspect live review',exact:true}).click();
+  await expect(page.locator('.mode-banner.basic')).toBeVisible();
+  await page.getByRole('button',{name:'Replace with live draft',exact:true}).click();
+  await expect(page.locator('.mode-banner.live')).toContainText(mobile?'captured-choice-fixture':'captured-response-fixture');
+  await page.getByRole('button',{name:/Use statement 1:/}).click();
+  await page.getByRole('button',{name:'Preview change',exact:true}).click();
+  await page.getByRole('button',{name:'Approve & apply',exact:true}).click();
+  const confirmed=page.getByRole('region',{name:'Confirmed findings',exact:true});
+  await confirmed.locator('textarea').first().fill('Manual edit to preserve.');
+  await page.locator('.priority-decision').getByRole('button',{name:'Add client reply',exact:true}).click();
+  await page.locator('.priority-decision .reply-input').fill('Invite the first person and confirm after they accept.');
+  await page.getByRole('button',{name:'Preview change',exact:true}).click();
+  await page.getByRole('button',{name:'Approve & apply',exact:true}).click();
+  const follow=page.locator('.dependent-question');
+  await expect(follow.locator('.scenario-input')).toHaveValue(/expires/);
+  await follow.getByRole('button',{name:'Add client reply',exact:true}).click();
+  await follow.locator('.reply-input').fill('Expire after a day and contact the next person.');
+  await follow.getByRole('button',{name:'Preview change',exact:true}).click();
+  await follow.getByRole('button',{name:'Approve & apply',exact:true}).click();
+  await page.getByRole('button',{name:'Copy brief',exact:true}).first().click();
+  const copied=await page.evaluate(()=>navigator.clipboard.readText());
+  for(const text of ['Manual edit to preserve.','[ ] The workshop has 20 places.','Expire after a day','Original quote: “The same workshop has 30 places.”']) expect(copied).toContain(text);
+  await page.getByRole('tab',{name:'Decision history'}).click();
+  const parent=page.locator('.history-card').filter({has:page.getByRole('heading',{name:/opening becomes/})});
+  await parent.getByRole('button',{name:'Undo decision',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm undo',exact:true}).evaluate(button=>{(button as HTMLButtonElement).click();(button as HTMLButtonElement).click()});
+  await expect(page.locator('#questions-tab .tab-count')).toHaveText('1');
+  await page.getByRole('tab',{name:'Decision history'}).click();
+  await expect(page.locator('.history-card').filter({hasText:'UNDONE'})).toHaveCount(2);
+  await page.getByRole('button',{name:'Copy brief',exact:true}).click();
+  const undone=await page.evaluate(()=>navigator.clipboard.readText());
+  expect(undone).toContain('Manual edit to preserve.');expect(undone).toContain('[ ] The workshop has 20 places.');
+  expect(undone).not.toContain('Expire after a day');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('refresh warns; cancel preserves the draft and explicit discard clears it without a saved-state claim',async({page})=>{
+  await page.route('**/api/analyze',r=>r.fulfill({status:503,json:{error:'Controlled outage'}}));
+  await page.goto('/');await page.getByLabel('Client request',{exact:true}).fill('Build a website.');
+  await page.getByRole('button',{name:'Review request',exact:true}).click();
+  const item=page.getByRole('region',{name:'Confirmed findings',exact:true}).locator('textarea').first();
+  await item.fill('My manual website edit.');
+  await expect(page.locator('.draft-session')).toContainText('Copy before refreshing');
+  page.once('dialog',async dialog=>{expect(dialog.type()).toBe('beforeunload');await dialog.dismiss()});
+  await page.reload({timeout:3000}).catch(()=>{});
+  await expect(item).toHaveValue('My manual website edit.');
+  page.once('dialog',async dialog=>{expect(dialog.type()).toBe('beforeunload');await dialog.accept()});
+  await page.reload();
+  await expect(page.getByLabel('Client request',{exact:true})).toHaveValue('');
+  await expect(page.locator('.mode-banner')).toHaveCount(0);
+  await expect(page.locator('.session-note')).toContainText('not saved');
+});
+
+for(const automatic of [false,true]) test(automatic?'automatic allocation skips invitation follow-up':'an explicit expiry outcome skips the follow-up',async({page})=>{
+ await page.route('**/api/analyze',r=>r.fulfill({status:503,json:{error:'Controlled outage'}}));
+ const rule=' Invitations expire after 24 hours and then contact the next person.';
+ await page.goto('/');await page.getByLabel('Client request',{exact:true}).fill('Build a booking page. Visitors can join a waiting list.'+(automatic?'':rule));
+ await page.getByRole('button',{name:'Review request',exact:true}).click();
+ await page.getByRole('button',{name:'Add client reply',exact:true}).click();
+ await page.locator('.reply-input').fill(automatic?'Allocate the place to the first person automatically.':'Invite the first person and confirm after they accept.');
+ await page.getByRole('button',{name:'Preview change',exact:true}).click();
+ await page.getByRole('button',{name:'Approve & apply',exact:true}).click();
+ await expect(page.locator('.dependent-question')).toHaveCount(0);
+ await expect(page.locator('#questions-tab .tab-count')).toHaveText('0');
+});
+test('different units and different workshops do not create UI conflicts',async({page})=>{
+ await page.route('**/api/analyze',r=>r.fulfill({status:503,json:{error:'Controlled outage'}}));
+ await page.goto('/');
+ for(const [index,source] of ['The workshop has 20 places and 30 chairs.','The pottery workshop has 20 places. The painting workshop has 30 places.'].entries()){
+  await page.getByLabel('Client request',{exact:true}).fill(source);
+  await page.getByRole('button',{name:'Review request',exact:true}).click();
+  if(index) await page.getByRole('button',{name:'Start fresh',exact:true}).click();
+  await expect(page.locator('.conflict-choices')).toHaveCount(0);
+ }
+});

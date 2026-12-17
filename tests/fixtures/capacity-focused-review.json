@@ -1,0 +1,68 @@
+{
+  "title": "Booking page requirements for pottery workshop",
+  "source": "Build a booking page for our pottery workshop. The workshop has 20 places. The same workshop has 30 places. Visitors can join a waiting list when it fills up. Add online payments after launch.",
+  "findings": [
+    {
+      "text": "Build a booking page for our pottery workshop.",
+      "category": "confirmed",
+      "quote": "Build a booking page for our pottery workshop.",
+      "reasoning": "The client explicitly requests the creation of a booking page.",
+      "question": null,
+      "id": "704888ae-44d2-4816-9257-81358c6c65a7",
+      "verification": "exact"
+    },
+    {
+      "text": "The workshop has 20 places.",
+      "category": "unclear",
+      "quote": "The workshop has 20 places.",
+      "reasoning": "Two different capacity numbers (20 and 30) are provided, creating uncertainty about the correct limit; a selection rule is needed.",
+      "question": {
+        "kind": "scenario",
+        "scenario": "Which capacity limit should we apply for the pottery workshop?",
+        "options": [
+          "20 places",
+          "30 places"
+        ]
+      },
+      "id": "79b5eedb-203f-467a-b76c-7ddabe6b54eb",
+      "verification": "exact"
+    },
+    {
+      "text": "The same workshop has 30 places.",
+      "category": "unclear",
+      "quote": "The same workshop has 30 places.",
+      "reasoning": "Duplicate of the capacity‑conflict issue; same selection between 20 and 30 places is required.",
+      "question": {
+        "kind": "direct",
+        "scenario": "What should we agree about The same workshop has 30 places?",
+        "options": []
+      },
+      "id": "c008278a-f77e-4a39-88c8-3fc2cceadacd",
+      "verification": "exact",
+      "actionNote": "Ask directly; no implementation choice has been assumed."
+    },
+    {
+      "text": "Visitors can join a waiting list when it fills up.",
+      "category": "confirmed",
+      "quote": "Visitors can join a waiting list when it fills up.",
+      "reasoning": "The client explicitly wants a waiting‑list mechanism for full sessions.",
+      "question": null,
+      "id": "4a49ff3d-c3e1-4448-896a-da4799bb01ec",
+      "verification": "exact"
+    },
+    {
+      "text": "Add online payments after launch.",
+      "category": "deferred",
+      "quote": "Add online payments after launch.",
+      "reasoning": "The payment integration is specified to occur only after the initial launch.",
+      "question": null,
+      "id": "4a1ff208-14e5-4eb8-abef-6f35adb6a800",
+      "verification": "exact"
+    }
+  ],
+  "summary": "Build a booking page for our pottery workshop. Visitors can join a waiting list when it fills up.",
+  "mode": "live",
+  "model": "captured-response-fixture",
+  "provider": "Groq",
+  "priorityFindingId": "79b5eedb-203f-467a-b76c-7ddabe6b54eb"
+}

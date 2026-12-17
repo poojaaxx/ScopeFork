@@ -1,3 +1,4 @@
+import { handoverFinding } from './handover';
 import { guardConflicts, passagesOf, quantityFacts } from './conflicts';
 import { ensureNextActions, priorityQuestion, type Brief, type Finding } from './brief';
 
@@ -56,12 +57,8 @@ export function basicReview(source: string): Brief {
       }
     }
   }
-  const waiting = passages.find(p => /\b(waiting list|waitlist|queue)\b/i.test(p) && !deferred.test(p) && !excluded.test(p));
-  const allocationSettled = passages.some(p => !deferred.test(p) && /\b(invite|invitation|automatically|automatic|allocate|offer)\b/i.test(p) && /\b(person|people|first|next|place|seat|accept|item|reservation)\b/i.test(p));
-  if (waiting && /\b(people|person|visitors?|readers?|members?|customers?|employees?|users?|volunteers?|clients?|guests?)\b/i.test(waiting) && !allocationSettled) {
-    const item = add(waiting, 'unclear', 'Joining the list is agreed; allocating an available place or item is not.', 'Decide how an opening is allocated.');
-    item.question = { kind: 'scenario', scenario: 'When an opening becomes available, should the first person receive it automatically or receive an invitation to accept?', options: ['Allocate the opening to the first person automatically.', 'Invite the first person and allocate it only after they accept.'] };
-  }
+  const handover = handoverFinding(source);
+  if (handover) findings.push(handover);
   const brief: Brief = { title: 'Project brief', source, mode: 'basic', findings: ensureNextActions(findings), summary: findings.filter(f => f.category === 'confirmed').map(f => f.text).join(' ') };
   brief.priorityFindingId = priorityQuestion(brief)?.id;
   return guardConflicts(brief);

@@ -113,6 +113,7 @@ export function applyResolution(brief: Brief, id: string, reply: string, approve
   };
   const findings = brief.findings.filter(item => target.id === id || item.id !== id).map(item => item.id === target.id ? {
     ...item, text: approvedText, category: 'confirmed' as const, question: decision.question,
+    reasoning: 'The client reply was approved by the reviewer. Original evidence and the exact reply are retained below.',
     resolution: { decisionId: record.id, reply, approvedText, originalText: item.text, originalCategory: item.category },
   } : item);
   const next = { ...brief, findings, history: [...(brief.history ?? []), record] };

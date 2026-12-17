@@ -25,10 +25,18 @@ export function guardConflicts(brief: Brief): Brief {
     if (new Set(facts.map(f => Number(f.value))).size < 2) continue;
     const quotes = facts.map(f => f.quote);
     if (findings.some(f => f.conflict && f.quotes?.join('\n') === quotes.join('\n'))) continue;
-    // Restrict the removal to the same numeric requirement, not every finding
-    // that happens to share its quote. Model comparisons stay open for review.
-    findings = findings.filter(item => !quotes.some(quote => !!item.quote && quote.includes(item.quote)) ||
-      !facts.some(f => item.text.includes(f.value) && new RegExp('\\b' + f.unit + 's?\\b', 'i').test(item.text)));
+    // Evidence identifies the source context; wording identifies the numeric
+    // decision. Sharing a quote is not enough to merge distinct requirements.
+    findings = findings.filter(item => {
+      if (!item.quote || !quotes.some(quote => quote.includes(item.quote!) || item.quote!.includes(quote))) return true;
+      const statement = facts.some(f => new RegExp('\\b' + f.value + '\\b').test(item.text) && new RegExp('\\b' + f.unit + 's?\\b', 'i').test(item.text));
+      const question = item.question?.scenario ?? '';
+      const numericChoice = /^(?:(?:which|what)\s+(?:(?:confirmed|workshop|total|maximum|final|actual)\s+)*(?:capacity|limit|number|quantity|value)\b|how many\b|(?:please\s+)?(?:confirm|choose|select)\s+(?:the\s+)?(?:capacity|limit|number|quantity|value)\b)/i.test(question)
+        && /\b(limit|apply|confirm\w*|agree\w*|use|value|choose|correct|final|how many)\b/i.test(question);
+      const sameUnit = facts.some(f => new RegExp('\\b' + f.unit + 's?\\b', 'i').test(question + ' ' + (item.question?.options.join(' ') ?? ''))
+        || (['place','seat','people'].includes(f.unit) && /\bcapacity\b/i.test(question)));
+      return !statement && !(numericChoice && sameUnit);
+    });
     const question = 'Which value has the client confirmed for ' + facts[0].entity + ' (' + facts[0].unit + ')?';
     const conflict: Finding = {
       id: crypto.randomUUID(), category: 'unclear', text: 'Conflicting values for ' + facts[0].entity + ' (' + facts[0].unit + ').',

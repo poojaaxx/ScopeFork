@@ -100,7 +100,7 @@ test('undo previews a later manual edit to the same item and cancel is unchanged
   await page.getByRole('button', { name: 'Cancel undo', exact: true }).click();
   await page.getByRole('tab', { name: 'Draft brief', exact: true }).click();
   await expect(confirmed.locator('textarea').last()).toHaveValue('A later manual approval edit.');
-  await page.reload(); await page.getByLabel('Client request', { exact: true }).fill('Readers can join a waiting list for library books. Invitations expire after two days.');
+  page.once('dialog', dialog => dialog.accept()); await page.reload(); await page.getByLabel('Client request', { exact: true }).fill('Readers can join a waiting list for library books. Invitations expire after two days.');
   await page.getByRole('button', { name: 'Review request', exact: true }).click();
   await respond(page, /opening becomes/, invitation);
   await expect(page.locator('.dependent-question')).toHaveCount(0);

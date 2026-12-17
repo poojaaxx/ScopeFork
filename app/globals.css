@@ -17,3 +17,6 @@
 .conflict-choices { display:grid; gap:8px; margin:14px 0; }
 .conflict-choices button { white-space:normal; text-align:left; line-height:1.5; }
 @media(max-width:600px) { .tabs { flex-wrap:wrap; } .tabs button { font-size:11px; padding:10px 8px; } .history-card { padding:14px; } }
+
+.session-note { font-size:11px; line-height:1.7; color:var(--muted); margin:12px 0 6px; }
+.draft-session { margin:0; padding:8px 28px; border-bottom:1px solid var(--line); }
